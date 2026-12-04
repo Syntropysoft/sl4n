@@ -8,6 +8,25 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ### Changed — internal
 
+- **CI fails on a High or Critical package advisory.** A new step in `ci.yml` runs
+  `dotnet list package --vulnerable --include-transitive` over the whole solution — the published
+  packages, the tests and the benchmarks — and fails on any High or Critical, transitive included.
+  The command exits 0 whatever it finds, so the verdict comes from its JSON; a report with
+  `problems` (a source it could not reach) fails too, since it proves nothing. Seen red on its own
+  commit in PR #17 before the bump below.
+- **The dev projects no longer pull vulnerable packages.** Pinned in `sl4n.Tests`:
+  `System.Text.Json` 8.0.0 → 8.0.6 (GHSA-hh2w-p6rv-4g7w, GHSA-8g4q-xg66-9fp4), `System.Net.Http`
+  4.3.0 → 4.3.4 (GHSA-7jgj-8wvc-jh57) and `System.Text.RegularExpressions` 4.3.0 → 4.3.1
+  (GHSA-cmhx-cq75-c4mj); in `sl4n.Benchmarks`, `System.Text.Json` → 8.0.6. All High, all
+  transitive. The three published packages had none and are unchanged.
+- **CI installs the packed `.nupkg` and runs it under Native AOT.** A new job, `package-smoke`
+  (`scripts/package-smoke.sh`), packs `sl4n`, `sl4n.AspNetCore` and `sl4n.Testing` into a local
+  feed, installs them into `samples/sl4n.PackageTest` — no `ProjectReference`, `sl4n*` mapped to
+  that feed only, restored into an isolated packages folder — publishes it with `PublishAot` and
+  executes it: one HTTP request through Kestrel and `UseSl4n()`, the correlation id in and back out,
+  PII masked in what `SpyTransport` captured, and the three assemblies at the packed version. Until
+  now the AOT smoke ran `src/` by `ProjectReference`, and nothing installed what NuGet gets.
+  `samples/sl4n.PackageTest` was pinned to 1.0.0 and run by nothing; it is now that consumer.
 - **A breaking change to the public API fails the pack.** `sl4n`, `sl4n.AspNetCore` and
   `sl4n.Testing` enable package validation against 1.3.0 (`EnablePackageValidation`,
   `PackageValidationBaselineVersion`): `dotnet pack` compares the new package with the published
