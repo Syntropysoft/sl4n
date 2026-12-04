@@ -386,10 +386,19 @@ listed here so they live in the roadmap like everything else:
       - The one behavioral difference: an element of a collection whose value does not convert (a
         rule with `"strategy": "Shred"`, a policy with `"years": "seven"`) was **dropped silently** by
         the reflection binder (8.0.0 and 8.0.2 alike) and **throws** `InvalidOperationException` with
-        the generated one, when the options are read. Everything else matched, including `"redact"`
-        and `"2"` converting, and duplicates collapsing in the set. Fail-fast accepted by the user
-        (2026-12-04, «Sí, que falle»); pinned by tests named for it; CHANGELOG *Migrating*. Bump:
-        minor (1.4.0).
+        the generated one, when the options are read. Fail-fast accepted by the user
+        (2026-12-04, «Sí, que falle»); pinned by tests named for it; CHANGELOG *Migrating*.
+      - A second one, found by the independent review of PR #20 (23 malformed configurations run
+        through both binders): a `loggingMatrix` level given as a single value or an empty array
+        (`"error": "*"`, `"error": []`, `sl4n__loggingMatrix__error=*`) was skipped by reflection —
+        the level fell back to `default` — and is bound as an EMPTY level by the generated binder,
+        which drops every context field at that level, silently. Also fail-fast, by the user's
+        decision: `Sl4nConfigurationValidator` (`IValidateOptions<Sl4nConfig>`, registered by the
+        `IConfiguration` overload only) rejects a level that is not a non-empty array, and a single
+        value laid over an array; runs in the AOT smoke too.
+      - Everything else the review probed matched: `"redact"` and `"2"` converting, duplicates
+        collapsing in the set, null sections, unknown keys, key casing, combining with an earlier
+        `Configure`. Bump: minor (1.4.0).
 
 - [ ] **Suggestion — skip the state copy when the state cannot read live data** (stockflow,
       2026-12-04, `pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`, unmeasured idea). The 1.2.0

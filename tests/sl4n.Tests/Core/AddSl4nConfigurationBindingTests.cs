@@ -166,6 +166,68 @@ public sealed class AddSl4nConfigurationBindingTests
             .WithMessage("*RetentionPolicies:sox:Years*");
     }
 
+    [Theory]
+    [InlineData("""{ "sl4n": { "loggingMatrix": { "default": [ "correlationId" ], "error": "*" } } }""")]
+    [InlineData("""{ "sl4n": { "loggingMatrix": { "default": [ "correlationId" ], "error": [] } } }""")]
+    public void A_matrix_level_that_is_not_an_array_fails_at_startup_instead_of_emptying_the_level(string json)
+    {
+        // The generated binder turns a single value (or an empty array) into an EMPTY level, so
+        // that level would log no context field at all, silently; up to 1.3.0 the key was skipped
+        // and the level fell back to "default". Neither is what was written: it fails.
+        Action read = () => Bind(json);
+
+        read.Should().Throw<OptionsValidationException>()
+            .WithMessage("*sl4n:loggingMatrix:error*");
+    }
+
+    [Fact]
+    public void A_matrix_level_set_by_an_environment_variable_as_a_single_value_fails_at_startup()
+    {
+        // sl4n__loggingMatrix__error=* — how an environment variable reaches the section.
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["sl4n:loggingMatrix:error"] = "*" })
+            .Build();
+        ServiceCollection services = new();
+        services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        Action read = () => _ = provider.GetRequiredService<IOptions<Sl4nConfig>>().Value;
+
+        read.Should().Throw<OptionsValidationException>()
+            .Which.Message.Should().Contain("sl4n:loggingMatrix:error", "the message names the key as it was written")
+            .And.Contain("[\"*\"]");
+    }
+
+    [Fact]
+    public void A_single_value_laid_over_a_matrix_array_fails_at_startup_instead_of_being_ignored()
+    {
+        // appsettings says ["correlationId"]; an environment variable says "*". The binder keeps the
+        // array and drops the "*" with no word — the operator's override would silently not apply.
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes("""{ "sl4n": { "loggingMatrix": { "error": [ "correlationId" ] } } }""")))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["sl4n:loggingMatrix:error"] = "*" })
+            .Build();
+        ServiceCollection services = new();
+        services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        Action read = () => _ = provider.GetRequiredService<IOptions<Sl4nConfig>>().Value;
+
+        read.Should().Throw<OptionsValidationException>().WithMessage("*loggingMatrix:error*");
+    }
+
+    [Fact]
+    public void An_empty_matrix_level_set_in_code_is_not_rejected()
+    {
+        // The check is about the shape of the configuration, not about the matrix: from code an
+        // empty level is a deliberate "no context fields at this level".
+        ServiceCollection services = new();
+        services.AddSl4n(cfg => cfg.LoggingMatrix["error"] = Array.Empty<string>());
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<IOptions<Sl4nConfig>>().Value.LoggingMatrix["error"].Should().BeEmpty();
+    }
+
     [Fact]
     public void A_strategy_name_binds_in_any_case_and_by_its_number()
     {

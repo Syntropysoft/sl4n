@@ -113,6 +113,22 @@ if (!boundOutput.Contains("BOUND-MARKER"))  return Fail($"configuration-bound pi
 if (boundOutput.Contains("20-12345678-9"))  return Fail($"the rule bound from configuration did not mask the CUIT\n{boundOutput}");
 if (!boundOutput.Contains("*********78-9")) return Fail($"CUIT not masked LastFour by the bound rule\n{boundOutput}");
 
+// And the shape check runs under AOT too: a matrix level given as a single value fails at startup
+// instead of leaving that level with no context fields.
+ServiceCollection badServices = new();
+badServices.AddSl4n(new ConfigurationBuilder()
+    .AddInMemoryCollection(new Dictionary<string, string?> { ["sl4n:loggingMatrix:error"] = "*" })
+    .Build().GetSection(Sl4nConfig.SectionName));
+await using (ServiceProvider badProvider = badServices.BuildServiceProvider())
+{
+    try
+    {
+        _ = badProvider.GetRequiredService<IOptions<Sl4nConfig>>().Value;
+        return Fail("a scalar loggingMatrix level was accepted under AOT");
+    }
+    catch (OptionsValidationException ex) when (ex.Message.Contains("sl4n:loggingMatrix:error")) { }
+}
+
 Console.WriteLine("AOT smoke OK — masked console output verified:");
 Console.WriteLine(output.Trim());
 Console.WriteLine("AOT smoke OK — keyed audit sink received the unmasked truth:");

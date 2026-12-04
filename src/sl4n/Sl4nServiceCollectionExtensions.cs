@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,18 +17,24 @@ public static class Sl4nServiceCollectionExtensions
     /// generated, not reflection. The delegates (<see cref="Sl4nConfig.OnLogFailure"/>,
     /// <see cref="MaskingConfig.OnMaskingError"/>) cannot come from configuration; set them with
     /// <c>services.Configure&lt;Sl4nConfig&gt;(…)</c>.
+    /// <para>A configuration that would not bind as written fails when the options are first read,
+    /// at host start: a value that does not convert — inside a masking rule or a retention policy
+    /// too — throws <see cref="InvalidOperationException"/>, and a <c>loggingMatrix</c> level that is
+    /// not a non-empty array throws <see cref="OptionsValidationException"/>.</para>
     /// </summary>
     public static IServiceCollection AddSl4n(
         this IServiceCollection services,
         IConfiguration configuration)
     {
         services.Configure<Sl4nConfig>(configuration);
+        services.AddSingleton<IValidateOptions<Sl4nConfig>>(new Sl4nConfigurationValidator(configuration));
         return services.AddSl4nCore();
     }
 
     /// <summary>
-    /// Registers sl4n with configuration built in code. This is the AOT-safe overload: no binding,
-    /// no reflection.
+    /// Registers sl4n with configuration built in code — the way to set the delegates, and the
+    /// overload for a matrix built with <see cref="MatrixBuilder"/>. Native AOT safe, as the
+    /// <see cref="IConfiguration"/> one is.
     /// </summary>
     public static IServiceCollection AddSl4n(
         this IServiceCollection services,
