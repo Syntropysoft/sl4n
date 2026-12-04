@@ -12,7 +12,16 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- A consumer with trim/AOT warnings as errors — stockflow's setup, where AddSl4n(IConfiguration)
+         used to fail the build with IL2026/IL3050. Compiling clean here is half the proof; running
+         the binding under AOT is the other half (Program.cs). -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The in-memory provider; the binder itself comes with sl4n. -->
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\sl4n\sl4n.csproj" />

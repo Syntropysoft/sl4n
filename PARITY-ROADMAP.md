@@ -326,6 +326,15 @@ listed here so they live in the roadmap like everything else:
       Not done, on purpose: skipping the 1.2.0 state copy for states known not to read live data —
       no reliable way to tell such a state apart, so the copy stays.
 
+- [ ] **Bug — a masking strategy outside the enum leaves the value in clear** (found 2026-12-04
+      while validating the config binder). `MaskingRule.Apply` ends in `_ => value`, and both
+      binders accept a number for the enum: `{ "pattern": "^password$", "strategy": "99" }` binds as
+      `(MaskingStrategy)99`, and `MaskingEngine.Create` with that rule turns `password=hunter2` into
+      `password=hunter2` (by hand, no test yet). Since 1.3.0 custom rules run before the defaults, so
+      such a rule also overrides the default `[REDACTED]`. Also reachable from code with a cast.
+      Likely fix, in line with `Custom` from config already falling back to `FullMask`: treat an
+      undefined strategy as `FullMask` (or reject it at `Create`) — the test in red first.
+
 - [ ] **Carry to SyntropyLog what 1.3.0 found** (family items, not sl4n's): custom masking rules
       evaluated before the defaults; a length cap on inbound context headers (`correlation.ts` only
       trims); and the camelCase twins its own comment promises but its patterns miss
@@ -333,11 +342,28 @@ listed here so they live in the roadmap like everything else:
       `mobile_number`, `connection_string` have a mandatory underscore). Regenerate sl4n's fixture
       afterwards and drop the matching entries from `MaskingParityTests.Divergences`.
 
-- [ ] **`AddSl4n(IConfiguration)` is not usable under Native AOT** (stockflow, 2026-12-04, against
+- [x] **`AddSl4n(IConfiguration)` is not usable under Native AOT** (stockflow, 2026-12-04, against
       1.1.0): it carries `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so a project with trim
       warnings as errors fails to build (IL2026, IL3050). The configuration binding source generator
-      (`EnableConfigurationBindingGenerator`) could make it AOT-safe — `TODO: validar` that it covers
-      `Sl4nConfig`'s dictionaries and sets. The `Action<Sl4nConfig>` overload works meanwhile.
+      (`EnableConfigurationBindingGenerator`) could make it AOT-safe — validated, `empírico`, below.
+      The `Action<Sl4nConfig>` overload works meanwhile.
+
+      **Done (2026-12-04, unreleased).** The generator binds all of `Sl4nConfig`: nested
+      dictionaries, the `AutoGenerate` set, the list of rules with its enum, the matrix arrays, the
+      policies — `AddSl4nConfigurationBindingTests` (written against the reflection binder, then
+      green on the generated one) and `tests/sl4n.AotSmoke`, now with `TreatWarningsAsErrors`, which
+      binds a full section, is published with `PublishAot` and executed. With the attributes back,
+      the same smoke fails to build with stockflow's IL2026/IL3050 (by hand). Two things found on
+      the way, each measured with a clean build per combination (an incremental one reuses the
+      compile when only the generator property changes, and lies):
+      - Binder **8.0.0**'s generator emits 42 `SYSLIB1100` for the reflection types reachable from
+        the two `Action<…>` properties; **8.0.2** emits none. `sl4n` now references Binder 8.0.2.
+      - The one behavioral difference: an element of a collection whose value does not convert (a
+        rule with `"strategy": "Shred"`, a policy with `"years": "seven"`) was **dropped silently** by
+        the reflection binder (8.0.0 and 8.0.2 alike) and **throws** `InvalidOperationException` with
+        the generated one, when the options are read. Everything else matched, including `"redact"`
+        and `"2"` converting, and duplicates collapsing in the set. Accepted as fail-fast; pinned by
+        tests named for it; CHANGELOG *Migrating*.
 
 - [ ] **Suggestion — skip the state copy when the state cannot read live data** (stockflow,
       2026-12-04, `pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`, unmeasured idea). The 1.2.0
@@ -499,4 +525,3 @@ source, cited) or `empírico` (a test in this repo) — say which, in the commit
 
 | Claim | Where the `TODO: validar` lives | How it would be validated |
 | :--- | :--- | :--- |
-| The configuration binding source generator (`EnableConfigurationBindingGenerator`) can bind `Sl4nConfig` — its nested dictionaries and sets — making `AddSl4n(IConfiguration)` AOT-safe | `PARITY-ROADMAP.md`, item «`AddSl4n(IConfiguration)` is not usable under Native AOT» | Enable the generator, drop the `Requires*` attributes, and bind a full `appsettings.json` inside `tests/sl4n.AotSmoke` (published and executed) |

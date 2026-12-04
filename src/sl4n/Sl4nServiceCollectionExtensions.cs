@@ -13,11 +13,12 @@ namespace Sl4n;
 public static class Sl4nServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers sl4n, binding <see cref="Sl4nConfig"/> from configuration. Binding uses reflection,
-    /// so this overload is NOT Native AOT compatible — use the <see cref="Action{T}"/> one there.
+    /// Registers sl4n, binding <see cref="Sl4nConfig"/> from configuration — usually
+    /// <c>builder.Configuration.GetSection("sl4n")</c>. Native AOT safe: the binding is source
+    /// generated, not reflection. The delegates (<see cref="Sl4nConfig.OnLogFailure"/>,
+    /// <see cref="MaskingConfig.OnMaskingError"/>) cannot come from configuration; set them with
+    /// <c>services.Configure&lt;Sl4nConfig&gt;(…)</c>.
     /// </summary>
-    [RequiresUnreferencedCode("Configuration binding uses reflection. Use the Action<Sl4nConfig> overload for AOT compatibility.")]
-    [RequiresDynamicCode("Configuration binding may require dynamic code generation. Use the Action<Sl4nConfig> overload for AOT compatibility.")]
     public static IServiceCollection AddSl4n(
         this IServiceCollection services,
         IConfiguration configuration)

@@ -9,9 +9,11 @@ namespace Sl4n.Tests;
 /// <summary>
 /// <c>AddSl4n(IConfiguration)</c> binds every bindable member of <see cref="Sl4nConfig"/> — nested
 /// classes, a list of objects with an enum, string-keyed dictionaries of dictionaries, of arrays and
-/// of objects, and a set. Written against the reflection binder first, so it is the reference the
-/// source-generated binder has to match. The delegates (<c>OnLogFailure</c>,
-/// <c>OnMaskingError</c>) cannot come from configuration and are left out.
+/// of objects, and a set. Written against the reflection binder first (Binder 8.0.0, up to 1.3.0)
+/// and kept as the reference for the source-generated one, which passes it with one deliberate
+/// difference, pinned below: an element of a collection that does not convert now fails instead of
+/// vanishing. The delegates (<c>OnLogFailure</c>, <c>OnMaskingError</c>) cannot come from
+/// configuration and are left out. Under Native AOT the same binding runs in tests/sl4n.AotSmoke.
 /// </summary>
 public sealed class AddSl4nConfigurationBindingTests
 {
@@ -142,15 +144,33 @@ public sealed class AddSl4nConfigurationBindingTests
     }
 
     [Fact]
-    public void An_unknown_strategy_name_drops_that_rule_silently_as_the_reflection_binder_did()
+    public void A_masking_rule_with_an_unknown_strategy_fails_at_startup_instead_of_being_dropped()
     {
-        // Not a promise, a pin: both binders skip a list element they cannot convert, with no error,
-        // so a typo in a custom rule's strategy leaves its field to the default rules. Whether sl4n
-        // should validate this is open in PARITY-ROADMAP.md («A custom masking rule with an unknown
-        // strategy is dropped silently»). Case and the numeric value both convert.
+        // Up to 1.3.0 (reflection binder) this rule vanished with no error, so a typo in a custom
+        // rule's strategy left its field to the default rules — or in clear. The generated binder
+        // throws, at the same place a bad scalar always did.
+        Action read = () => Bind("""{ "sl4n": { "masking": { "rules": [ { "pattern": "cuit", "strategy": "Shred" } ] } } }""");
+
+        read.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Masking:Rules:0:Strategy*");
+    }
+
+    [Fact]
+    public void A_retention_policy_with_a_value_that_does_not_convert_fails_at_startup_instead_of_being_dropped()
+    {
+        // Up to 1.3.0 the whole "sox" policy vanished, and BeginRetentionScope("sox") failed later,
+        // on a log call.
+        Action read = () => Bind("""{ "sl4n": { "retentionPolicies": { "sox": { "years": "seven" } } } }""");
+
+        read.Should().Throw<InvalidOperationException>()
+            .WithMessage("*RetentionPolicies:sox:Years*");
+    }
+
+    [Fact]
+    public void A_strategy_name_binds_in_any_case_and_by_its_number()
+    {
         Sl4nConfig config = Bind("""
         { "sl4n": { "masking": { "rules": [
-            { "pattern": "x", "strategy": "Shred" },
             { "pattern": "y", "strategy": "redact" },
             { "pattern": "z", "strategy": "2" }
         ] } } }

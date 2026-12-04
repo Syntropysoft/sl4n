@@ -6,6 +6,30 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **`AddSl4n(IConfiguration)` is Native AOT safe.** `Sl4nConfig` is bound by the configuration
+  binding source generator (`EnableConfigurationBindingGenerator`), so the overload no longer
+  carries `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and a project with trim warnings as
+  errors builds with it (it failed with IL2026/IL3050 — reported by stockflow against 1.1.0). Every
+  member binds as before: nested dictionaries, the `AutoGenerate` set, the rules with their
+  strategy, the matrix arrays, the retention policies (`AddSl4nConfigurationBindingTests`, written
+  against the reflection binder first; and bound, published and executed in the AOT smoke). `sl4n`
+  now depends on `Microsoft.Extensions.Configuration.Binder` 8.0.2 directly: the generator in 8.0.0
+  emits a `SYSLIB1100` per reflection type reachable from the `OnLogFailure`/`OnMaskingError`
+  delegates.
+- **A value that does not convert inside a rule or a retention policy fails at startup.** Up to
+  1.3.0 the reflection binder dropped that element with no error — a custom masking rule with a
+  misspelled `strategy` simply did not exist, and its field went to the default rules or out in
+  clear; a policy with `"years": "seven"` vanished and `BeginRetentionScope` failed later, on a log
+  call. Now reading the options throws `InvalidOperationException` naming the key, at host start —
+  where an invalid scalar (`"regexTimeoutMs": "abc"`) already failed.
+
+### Migrating
+
+- If the host now fails at start with `Failed to convert configuration value at 'sl4n:…'`, that
+  entry of your configuration was being ignored: fix the value the message names.
+
 ## [1.3.0] — 2026-12-04
 
 Reported by stockflow against 1.2.0 (`pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one
