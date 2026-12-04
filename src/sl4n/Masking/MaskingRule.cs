@@ -33,6 +33,7 @@ public sealed class MaskingRule
         MaskingStrategy.FullMask => new string('*', value.Length),
         MaskingStrategy.LastFour => MaskLastFour(value),
         MaskingStrategy.Custom   => _customMask!(value),
+        MaskingStrategy.Redact   => MaskingEngine.Redacted,
         _                        => value
     };
 

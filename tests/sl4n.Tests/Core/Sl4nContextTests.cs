@@ -115,6 +115,53 @@ public sealed class Sl4nContextTests
         }
     };
 
+    // stockflow, 2026-12-04 (against 1.1.0): 8,000 characters sent in X-Correlation-Id came out as
+    // 8,007 on EVERY line of the request — one header let a caller inflate another service's logs.
+    [Theory]
+    [InlineData(36,   true)]    // a UUID
+    [InlineData(128,  true)]    // the default cap, exactly
+    [InlineData(129,  false)]
+    [InlineData(8000, false)]
+    public void ExtractInbound_DropsValuesOverMaxLength(int length, bool kept)
+    {
+        IReadOnlyDictionary<string, string> headers = new Dictionary<string, string>
+        {
+            ["x-correlation-id"] = new string('a', length),
+            ["x-trace-id"]       = "trace-xyz",
+        };
+
+        IReadOnlyDictionary<string, string> fields = Sl4nContext.ExtractInbound(headers, "frontend", _config);
+
+        fields.ContainsKey("correlationId").Should().Be(kept);
+        fields["traceId"].Should().Be("trace-xyz", "only the overlong field is dropped");
+    }
+
+    [Fact]
+    public void ExtractInbound_MaxInboundLength_IsConfigurable()
+    {
+        ContextConfig config = new()
+        {
+            Inbound = { ["frontend"] = new() { ["correlationId"] = "X-Correlation-ID" } },
+            MaxInboundLength = 8,
+        };
+
+        Sl4nContext.ExtractInbound(new Dictionary<string, string> { ["x-correlation-id"] = "123456789" }, "frontend", config)
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ExtractInbound_NonPositiveMaxInboundLength_DisablesTheCap()
+    {
+        ContextConfig config = new()
+        {
+            Inbound = { ["frontend"] = new() { ["correlationId"] = "X-Correlation-ID" } },
+            MaxInboundLength = 0,
+        };
+
+        Sl4nContext.ExtractInbound(new Dictionary<string, string> { ["x-correlation-id"] = new string('a', 8000) }, "frontend", config)
+            ["correlationId"].Should().HaveLength(8000);
+    }
+
     [Fact]
     public void ExtractInbound_MapsWireNamesToInternalFields()
     {

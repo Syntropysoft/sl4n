@@ -33,6 +33,15 @@ public sealed class ContextConfig
     public HashSet<string> AutoGenerate { get; set; } = new();
 
     /// <summary>
+    /// Longest value taken from an inbound header, in characters. Default 128 — a UUID is 36. A
+    /// longer value is DISCARDED, not cut: a cut id would no longer match the caller's, so the
+    /// field is left out, and generated anew if it is listed in <see cref="AutoGenerate"/>.
+    /// Without a cap, one header per request lets a caller inflate every line of this service's
+    /// logs (stockflow, 2026-12-04). A non-positive value disables the cap.
+    /// </summary>
+    public int MaxInboundLength { get; set; } = 128;
+
+    /// <summary>
     /// Outbound target name used to set HTTP response headers from context fields.
     /// Example: <c>"response"</c> with <c>Outbound["response"] = new() { ["correlationId"] = "X-Correlation-Id" }</c>.
     /// Leave empty to disable response header injection.

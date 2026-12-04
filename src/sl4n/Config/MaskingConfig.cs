@@ -7,13 +7,16 @@ namespace Sl4n;
 public sealed class MaskingConfig
 {
     /// <summary>
-    /// Enable the built-in default rules (email, password, token, credit card, ssn, phone).
-    /// Custom <see cref="Rules"/> are always appended on top, whether or not defaults are on.
+    /// Enable the built-in default rules (card, ssn, email, phone, and credentials — password,
+    /// token, key, secret, auth and their compounds, redacted to <c>[REDACTED]</c>). Each term is
+    /// matched anywhere in the field name, as in SyntropyLog — see <see cref="MaskingPatterns"/>.
+    /// Custom <see cref="Rules"/> apply whether or not these are on, and are evaluated first.
     /// </summary>
     public bool EnableDefaultRules { get; set; } = true;
 
     /// <summary>
-    /// Declarative custom rules (field-name pattern + strategy), appended to the defaults.
+    /// Declarative custom rules (field-name pattern + strategy), evaluated BEFORE the defaults: the
+    /// first match wins, so a custom rule decides its field even when a default rule also matches.
     /// Bindable from configuration. A rule whose <see cref="MaskingRuleConfig.Strategy"/> is
     /// <see cref="MaskingStrategy.Custom"/> cannot carry a function from config and is treated as
     /// <see cref="MaskingStrategy.FullMask"/> (fail-safe over-mask). For a function-based mask,
