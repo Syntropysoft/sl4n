@@ -6,6 +6,8 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-04
+
 Reported by stockflow against 1.2.0 (`PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one
 strategy and one option enter, no signature changes — **but more fields are masked, and credentials
 come out as `[REDACTED]` instead of asterisks.** If a test of yours asserts on the old output, see
@@ -200,6 +202,7 @@ honest.
   and the logger call gets *faster*, so a pipeline regression could show up as a benchmark win.
   The new benchmark times `Build()` over one event with no channel and no transports.
 
+[1.3.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.1.0
 

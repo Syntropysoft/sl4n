@@ -15,8 +15,8 @@
 
     <!-- Package identity -->
     <PackageId>sl4n.AspNetCore</PackageId>
-    <Version>1.2.0</Version>
-    <PackageReleaseNotes>1.2.0 - fixes a log whose state reads live data (ASP.NET's Request finished log) killing the transport worker: the state is now copied on the logging thread. No entry kills the worker; a throwing formatter, state or OnLogFailure hook no longer reaches the caller. New counters: Sl4nStatsSnapshot.ChannelDrops and FailedEntries. See CHANGELOG.md.</PackageReleaseNotes>
+    <Version>1.3.0</Version>
+    <PackageReleaseNotes>1.3.0 - the default masking rules are SyntropyLog's: each term matches anywhere in the field name (RefreshToken, access_token and ClientSecret were going out in clear), and credentials come out as [REDACTED] without their length. Custom rules now run before the defaults. Inbound context values over ContextConfig.MaxInboundLength (128) are discarded. More fields are masked: see CHANGELOG.md, Migrating.</PackageReleaseNotes>
     <Authors>Syntropy</Authors>
     <Company>Syntropy</Company>
     <Product>sl4n</Product>

@@ -17,6 +17,20 @@ NativeAOT-compatible.
 
 ---
 
+## What's new in 1.3.0
+
+The default masking rules are now SyntropyLog's. **More fields are masked**, and credentials change
+how they come out — see *Migrating* in [CHANGELOG.md](./CHANGELOG.md).
+
+- **Compound names are masked.** `RefreshToken`, `access_token`, `ClientSecret`: each built-in term
+  now matches anywhere in the field name, as in SyntropyLog. Until 1.2.0 only the exact name
+  matched, so these went out in clear. [→](#masking)
+- **Credentials don't show their length.** They come out as `[REDACTED]`, via the new
+  `MaskingStrategy.Redact`, instead of one `*` per character.
+- **Your rule wins.** Custom masking rules are evaluated before the built-in ones.
+- **An inbound id can't inflate your logs.** A context header longer than
+  `ContextConfig.MaxInboundLength` (128) is discarded, and regenerated if it is in `autoGenerate`.
+
 ## What's new in 1.2.0
 
 A fix release with two new counters. Nothing existing changes shape. Full detail in
