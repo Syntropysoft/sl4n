@@ -95,12 +95,14 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
             {
                 Build(in entry);
             }
-            catch (ObjectDisposedException)
+            catch (Exception ex)
             {
-                // ASP.NET Hosting logs carry lazy IEnumerable<KVP> references to HttpContext.
-                // If the worker processes them after the request completes, the context is disposed.
-                // Safe to skip — the entry is a framework diagnostic, not user data.
-                _stats.IncrDroppedEntries();
+                // No entry kills the worker. The state is already a copy (Sl4nLogger.Log), so what
+                // can still throw here is a value or an exception that fails to render. Skip the
+                // entry, count it, say so, and keep draining — a dead worker writes nothing more for
+                // the life of the process (stockflow, 2026-12-04, against 1.1.0).
+                _stats.IncrFailedEntries();
+                ReportFailure(ex, nameof(Sl4nTransportWorker));
                 _dict.Clear();
                 _rawDict?.Clear();
                 continue;
@@ -127,9 +129,16 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
             catch (Exception ex)
             {
                 _stats.IncrTransportFailures();
-                _onLogFailure?.Invoke(ex, transport.GetType().Name);
+                ReportFailure(ex, transport.GetType().Name);
             }
         }
+    }
+
+    // The user's hook runs on the worker thread: if it throws, the worker must survive that too.
+    private void ReportFailure(Exception ex, string source)
+    {
+        try { _onLogFailure?.Invoke(ex, source); }
+        catch { /* nothing left to report it to */ }
     }
 
     /// <summary>
@@ -202,10 +211,9 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         {
             string? originalFormat = null;
             bool maskable = false;
-            // ONE pass over the state. It is a lazy reference that can hang off a request scope
-            // (see the ObjectDisposedException catch above), so masking per key with MaskOne —
-            // rather than projecting twice through Apply — is what keeps the second projection
-            // from re-enumerating it. MaskOne is Apply pair-for-pair; equivalence is pinned by test.
+            // ONE pass over the state, masking per key with MaskOne rather than projecting twice
+            // through Apply. Since 1.2.0 the state is a copy taken on the logging thread, so a second
+            // pass would only cost time — MaskOne is Apply pair-for-pair; equivalence is pinned by test.
             foreach (KeyValuePair<string, object?> kv in e.StructuredState)
             {
                 if (kv.Key == "{OriginalFormat}") { originalFormat = kv.Value as string; continue; }

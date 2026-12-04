@@ -265,7 +265,13 @@ listed here so they live in the roadmap like everything else:
       Note the decision-cache figures recorded further up were measured against the engine
       directly, not through the worker — they are not comparable to this table.
 
-- [ ] **Channel drops are not counted — the audit trail can have a hole with no signal.** Found by
+- [x] **Channel drops are not counted — the audit trail can have a hole with no signal.** ✅ DONE
+      2026-12-04 (1.2.0), pushed by stockflow's report (below): `Sl4nChannel.Create` passes an
+      `itemDropped` callback and every discard bumps `Sl4nStatsSnapshot.ChannelDrops`, a new counter
+      rather than a widened `DroppedEntries`, so "the worker fell behind" stays distinguishable from
+      "an entry was broken". Tests build the production channel (`Sl4nChannel.Create`, capacity 4)
+      and go through `AddSl4n` (capacity 4096): `FullChannel_CountsEveryEntryDropOldestDiscards`,
+      `AddSl4n_WiresTheProductionChannelToTheResolvedStats`. Found by
       `/sl-analyze` on 2026-08-22 while mapping the exemption. `Sl4nChannel.Create` is a bounded
       channel (4096) with `BoundedChannelFullMode.DropOldest`, and `Sl4nLogger.Log` ignores the
       result of `TryWrite`. When the worker falls behind, the channel silently discards the oldest
@@ -282,6 +288,18 @@ listed here so they live in the roadmap like everything else:
 
       No test covers it either: all six worker harnesses build the channel with
       `Channel.CreateUnbounded`, so the production bounded path is never exercised.
+
+- [x] **The worker read MEL's state on its own thread, after the data behind it was gone.** ✅ DONE
+      2026-12-04 (1.2.0). Reported by stockflow against 1.1.0 (its fichas 029 and 043):
+      ASP.NET's `HostingRequestFinishedLog` reads the request's `HttpContext` when enumerated, the
+      worker enumerated it after Kestrel recycled the context, and a `NullReferenceException` —
+      the worker only caught `ObjectDisposedException` — ended `RunAsync` for the life of the
+      process. Fixed by copying the state's pairs in `Sl4nLogger.Log` (`RawLogEvent.StructuredState`
+      is now a `KeyValuePair[]`, so the worker cannot be handed a lazy state again) and by a catch-all
+      around `Build` that skips, counts (`FailedEntries`) and reports. On the logging thread a state,
+      formatter or scope that throws no longer reaches the caller: the line goes out with what could
+      be read. Red first: `StateLifetimeTests` (7) and `RequestFinishedLogTests`, a real `TestServer`
+      request whose log is read after the request ended.
 
 - [ ] **Two High advisories in the dev-only projects** (found at the 1.1.0 release pre-flight,
       2026-08-23). `dotnet list package --vulnerable --include-transitive`:

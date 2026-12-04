@@ -65,7 +65,7 @@ public static class Sl4nServiceCollectionExtensions
             RetentionRegistry.Create(sp.GetRequiredService<IOptions<Sl4nConfig>>().Value.RetentionPolicies));
 
         // Async transport channel
-        services.TryAddSingleton(_ => Sl4nChannel.Create());
+        services.TryAddSingleton(sp => Sl4nChannel.Create(stats: sp.GetRequiredService<Sl4nStats>()));
 
         // Transport worker — owns masking, matrix filtering, sanitization + dict building
         services.TryAddSingleton<Sl4nTransportWorker>(sp =>
@@ -96,7 +96,9 @@ public static class Sl4nServiceCollectionExtensions
             builder.ClearProviders();
             builder.Services.TryAddSingleton<Sl4nLoggerProvider>(sp =>
                 new Sl4nLoggerProvider(
-                    sp.GetRequiredService<Channel<RawLogEvent>>()));
+                    sp.GetRequiredService<Channel<RawLogEvent>>(),
+                    sp.GetRequiredService<Sl4nStats>(),
+                    sp.GetRequiredService<IOptions<Sl4nConfig>>().Value.OnLogFailure));
             builder.Services.TryAddEnumerable(
                 ServiceDescriptor.Singleton<ILoggerProvider, Sl4nLoggerProvider>(
                     sp => sp.GetRequiredService<Sl4nLoggerProvider>()));

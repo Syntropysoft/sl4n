@@ -5,19 +5,26 @@ namespace Sl4n;
 
 /// <summary>
 /// The MEL provider that hands out sl4n loggers. Registered by <c>AddSl4n</c>; you rarely construct
-/// it yourself. Loggers it creates do no work beyond snapshotting the scope and writing to the
-/// channel — masking, filtering and serialization happen on the worker thread.
+/// it yourself. Loggers it creates do no work beyond copying the state, snapshotting the scope and
+/// writing to the channel — masking, filtering and serialization happen on the worker thread.
 /// </summary>
 public sealed class Sl4nLoggerProvider : ILoggerProvider, ISupportExternalScope
 {
     private readonly ChannelWriter<RawLogEvent> _writer;
     private readonly Task                       _completion;
+    private readonly Sl4nStats?                 _stats;
+    private readonly Action<Exception, string>? _onLogFailure;
     private IExternalScopeProvider              _scopeProvider = new LoggerExternalScopeProvider();
 
-    internal Sl4nLoggerProvider(Channel<RawLogEvent> channel)
+    internal Sl4nLoggerProvider(
+        Channel<RawLogEvent>       channel,
+        Sl4nStats?                 stats        = null,
+        Action<Exception, string>? onLogFailure = null)
     {
-        _writer     = channel.Writer;
-        _completion = channel.Reader.Completion;
+        _writer       = channel.Writer;
+        _completion   = channel.Reader.Completion;
+        _stats        = stats;
+        _onLogFailure = onLogFailure;
     }
 
     /// <summary>Receives the shared scope provider from the logging infrastructure.</summary>
@@ -26,7 +33,7 @@ public sealed class Sl4nLoggerProvider : ILoggerProvider, ISupportExternalScope
 
     /// <summary>Creates a logger for <paramref name="categoryName"/>.</summary>
     public ILogger CreateLogger(string categoryName) =>
-        new Sl4nLogger(categoryName, _writer, _completion, _scopeProvider);
+        new Sl4nLogger(categoryName, _writer, _completion, _scopeProvider, _stats, _onLogFailure);
 
     /// <summary>Nothing to release: the channel and the worker are owned by the container.</summary>
     public void Dispose() { }

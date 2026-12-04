@@ -444,13 +444,16 @@ Three safety properties hold on every log:
 
 - **Sanitization.** Control characters and ANSI escape sequences are stripped from the message and field values before any transport sees them — a value can't inject a fake log line. (The exception blob is left intact so stack-trace newlines survive.)
 - **Transport isolation.** If one transport throws, the others still receive the entry and the worker keeps running. The failure is counted and surfaced via `OnLogFailure`.
+- **No entry kills the worker.** The structured state is copied on the logging thread, while the data it reads is still alive — ASP.NET's "Request finished" state reads the request's `HttpContext`, which is recycled the moment the request ends. An entry that still fails to build is skipped, counted in `FailedEntries` and reported through `OnLogFailure`; the next one goes out.
 - **Masking never throws.** A custom-mask error or a regex timeout redacts that field fail-secure and fires `OnMaskingError`.
 
 Runtime counters are exposed via `Sl4nStats` — the `getStats()` equivalent — resolvable from DI:
 
 ```csharp
 Sl4nStatsSnapshot s = provider.GetRequiredService<Sl4nStats>().Snapshot();
-// s.LogsProcessed · s.TransportFailures · s.DroppedEntries · s.MaskingFailures
+// s.LogsProcessed · s.TransportFailures · s.MaskingFailures
+// s.ChannelDrops  — the bounded channel (4096) discarded the oldest entries: the worker fell behind
+// s.FailedEntries — an entry failed while read or built (also reported through OnLogFailure)
 
 services.AddSl4n(cfg =>
 {
@@ -529,6 +532,13 @@ much of the work was done, posts materially lower absolute times and a tighter g
 > Under this tight loop the `sl4n` row is bimodal (fastest ~330 ns, on par with NLog): firing logs
 > back-to-back saturates the async channel, so queued entries survive to Gen1 and add GC jitter. Real
 > apps log sparsely — the channel drains between calls and this doesn't appear.
+
+> **1.2.0 copies the structured state on the logging thread**, so the worker never reads a request
+> that is already over (see *Reliability & observability*). That copy is paid by the caller.
+> Measured on Apple M2 / .NET 11, same benchmarks, 1.1.0 → 1.2.0: the `sl4n` row above goes
+> **601 B / 285 ns → 827 B / 333 ns**; `Sl4nLoggerBenchmark` (masking on, no scope) goes
+> **579 B / 211 ns → 688 B / 252 ns**. The table itself is the 1.1.0 x86/Windows run and has not
+> been re-measured on that machine.
 
 ---
 

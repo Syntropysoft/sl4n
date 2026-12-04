@@ -222,11 +222,23 @@ services.AddTransport(t);   // adds alongside
 ## Observability
 
 `Sl4nStats.Snapshot()` → `Sl4nStatsSnapshot(LogsProcessed, TransportFailures, DroppedEntries,
-MaskingFailures)`. Resolve `Sl4nStats` from DI.
+MaskingFailures)` plus two init properties, `ChannelDrops` and `FailedEntries` (1.2.0). Resolve
+`Sl4nStats` from DI.
 
-**`DroppedEntries` counts only entries skipped because their lazy state was already disposed.** The
-channel is bounded (4096, `DropOldest`) and its drops are **not** counted today — known gap, see
-PARITY-ROADMAP.md.
+- `ChannelDrops` — entries the bounded channel (4096, `DropOldest`) discarded because the worker
+  fell behind. Logging never blocks the app; under pressure the oldest queued entries go, counted.
+- `FailedEntries` — entries that failed while being read or built, each also reported through
+  `OnLogFailure(ex, source)`. Source `Sl4nLogger`: reading the state, rendering the message or
+  reading the scope threw on the logging thread — the line is still written, without what could not
+  be read (a throwing formatter leaves the template as the message). Source `Sl4nTransportWorker`:
+  the entry threw while built (e.g. an exception whose `ToString()` throws) — it is skipped and the
+  worker keeps going.
+- `DroppedEntries` — not incremented since 1.2.0 (see below); kept for compatibility.
+
+**The structured state is copied on the logging thread.** MEL's state can be a view over live data —
+ASP.NET's "Request finished" state reads the request's `HttpContext` when enumerated. `Sl4nLogger.Log`
+copies its pairs before enqueueing, so the worker never reads a request that is over. The copy is
+shallow: a value that is itself a live object is still that object.
 
 ## Errors
 

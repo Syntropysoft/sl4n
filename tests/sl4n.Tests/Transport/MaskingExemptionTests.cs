@@ -23,9 +23,8 @@ public sealed class MaskingExemptionTests
     }
 
     /// <summary>
-    /// MEL hands the logger a lazy state that can hang off a request scope, so the worker gets
-    /// exactly one pass at it. This counts the passes so a second projection cannot sneak in a
-    /// re-enumeration.
+    /// MEL hands the logger a lazy state that can hang off a request scope, so it gets exactly one
+    /// pass at it — the logger's copy. This counts the passes so nothing sneaks in a second one.
     /// </summary>
     private sealed class CountingState : IEnumerable<KeyValuePair<string, object?>>
     {
@@ -86,38 +85,24 @@ public sealed class MaskingExemptionTests
         entry.Should().NotContainKey("{OriginalFormat}");
     }
 
-    // ── The invariant a second projection must not break ─────────────────────────────
+    // ── The caller's state is read once, on the logging thread ───────────────────────
+    // Until 1.1.0 the worker read MEL's state itself, so these tests pinned that its two
+    // projections made ONE pass over it. Since 1.2.0 the logger copies the state where it is
+    // logged (StateLifetimeTests) and the worker only reads the copy: the pass that matters is
+    // the logger's, and it must stay at one however many sinks there are.
 
     [Fact]
-    public async Task LazyState_IsEnumeratedExactlyOnce_WithNoExemptSink()
-    {
-        Channel<RawLogEvent> channel = UnboundedChannel();
-        CapturingTransport console = new();
-        Sl4nTransportWorker worker = new(channel.Reader, [console], DefaultMasking());
-
-        CountingState state = new(
-            KeyValuePair.Create<string, object?>("Email", "john@example.com"),
-            KeyValuePair.Create<string, object?>("{OriginalFormat}", "Charged {Email}"));
-        channel.Writer.TryWrite(new RawLogEvent(
-            LogLevel.Information, "Billing", "Charged john@example.com", state, null, null));
-
-        await DrainAsync(worker, channel);
-
-        state.EnumerationCount.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task LazyState_IsEnumeratedExactlyOnce_EvenWithSeveralSinks()
+    public async Task CallerState_IsEnumeratedExactlyOnce_EvenWithSeveralSinks()
     {
         Channel<RawLogEvent> channel = UnboundedChannel();
         CapturingTransport a = new(), b = new(), c = new();
         Sl4nTransportWorker worker = new(channel.Reader, [a, b, c], DefaultMasking());
+        ILogger logger = new Sl4nLoggerProvider(channel).CreateLogger("Billing");
 
         CountingState state = new(
             KeyValuePair.Create<string, object?>("Email", "john@example.com"),
             KeyValuePair.Create<string, object?>("{OriginalFormat}", "Charged {Email}"));
-        channel.Writer.TryWrite(new RawLogEvent(
-            LogLevel.Information, "Billing", "Charged john@example.com", state, null, null));
+        logger.Log(LogLevel.Information, default, state, null, static (_, _) => "Charged john@example.com");
 
         await DrainAsync(worker, channel);
 
@@ -189,26 +174,25 @@ public sealed class MaskingExemptionTests
     }
 
     [Fact]
-    public async Task LazyState_IsEnumeratedExactlyOnce_WithExemptSink()
+    public async Task CallerState_IsEnumeratedExactlyOnce_WithExemptSink()
     {
         Channel<RawLogEvent> channel = UnboundedChannel();
         CapturingTransport console = new(), ledger = new();
         Sl4nTransportWorker worker = new(
             channel.Reader, [console], DefaultMasking(), unmasked: [ledger]);
+        ILogger logger = new Sl4nLoggerProvider(channel).CreateLogger("Billing");
 
         CountingState state = new(
             KeyValuePair.Create<string, object?>("Email", "john@example.com"),
             KeyValuePair.Create<string, object?>("{OriginalFormat}", "Charged {Email}"));
-        channel.Writer.TryWrite(new RawLogEvent(
-            LogLevel.Information, "Billing", "Charged john@example.com", state, null, null));
+        logger.Log(LogLevel.Information, default, state, null, static (_, _) => "Charged john@example.com");
 
         await DrainAsync(worker, channel);
 
-        // Two projections, one pass. The state can hang off a disposed request scope, so a second
-        // enumeration would drop the entry for EVERY sink, not just the exempt one.
+        // Two projections, one pass over the caller's state — and both from the same copy.
         state.EnumerationCount.Should().Be(1);
-        console.Entries.Should().HaveCount(1);
-        ledger.Entries.Should().HaveCount(1);
+        console.Entries.Single()["Email"].Should().Be("j**n@example.com");
+        ledger.Entries.Single()["Email"].Should().Be("john@example.com");
     }
 
     // ── What the exemption does NOT skip ─────────────────────────────────────────────
