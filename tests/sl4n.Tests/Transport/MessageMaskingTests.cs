@@ -86,4 +86,18 @@ public sealed class MessageMaskingTests
         entry["message"].Should().Be("{json} [REDACTED] {Missing}");
         entry["password"].Should().Be("[REDACTED]");
     }
+
+    [Fact]
+    public async Task Free_text_in_the_message_is_not_scanned_only_keyed_values_are_masked()
+    {
+        // By design, as in SyntropyLog (user, 2026-12-04): masking goes by the field's NAME. Text
+        // concatenated into the message is not searched for things that look sensitive — scanning
+        // every message would cost far too much. Sensitive data goes in a keyed field ("{Email}").
+        const string concatenated = "Login failed for john@example.com with password=hunter2";
+        Dictionary<string, object?> entry = await RunOne(MelEvent(
+            formatted: concatenated,
+            template:  concatenated));
+
+        entry["message"].Should().Be(concatenated);
+    }
 }

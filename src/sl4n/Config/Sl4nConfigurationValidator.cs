@@ -18,12 +18,16 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
     {
         if (name is not null && name != Options.DefaultName) return ValidateOptionsResult.Skip;
 
-        IReadOnlyList<string> invalid = MatrixLevelsThatAreNotArrays(_section);
-        if (invalid.Count == 0) return ValidateOptionsResult.Success;
-
-        return ValidateOptionsResult.Fail(invalid.Select(path =>
+        List<string> failures = new();
+        failures.AddRange(MatrixLevelsThatAreNotArrays(_section).Select(path =>
             $"{path} must be an array of field names, e.g. [\"*\"]. A single value or an empty array " +
             "would leave that level with no context fields."));
+        failures.AddRange(StrategiesThatAreNotOneName(_section).Select(s =>
+            $"{s.Path} is '{s.Value}', which is not one {nameof(MaskingStrategy)} name. Write exactly one " +
+            $"of: {MaskingRule.KnownNames}. A number or a comma list would run a strategy other than the " +
+            "one written."));
+
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 
     /// <summary>
@@ -34,10 +38,7 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
     /// </summary>
     internal static IReadOnlyList<string> MatrixLevelsThatAreNotArrays(IConfiguration section)
     {
-        // Found among the children, not with GetSection: the path then carries the key as the user
-        // wrote it ("loggingMatrix"), and the error message points at their own text.
-        IConfigurationSection? matrix = section.GetChildren().FirstOrDefault(child =>
-            string.Equals(child.Key, nameof(Sl4nConfig.LoggingMatrix), StringComparison.OrdinalIgnoreCase));
+        IConfigurationSection? matrix = Child(section, nameof(Sl4nConfig.LoggingMatrix));
         List<string> invalid = new();
         if (matrix is null) return invalid;
         foreach (IConfigurationSection level in matrix.GetChildren())
@@ -47,4 +48,30 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
         }
         return invalid;
     }
+
+    /// <summary>
+    /// Masking rules whose <c>strategy</c>, as written, is not exactly one strategy's name. Both
+    /// binders parse it as <c>Enum.Parse</c> does: <c>"4"</c> binds as <c>Redact</c> and
+    /// <c>"FullMask, Email"</c> as <c>Email</c> (the values ORed) — a strategy other than the one
+    /// written, with no word. A rule with no strategy keeps the default and is not listed.
+    /// </summary>
+    internal static IReadOnlyList<(string Path, string Value)> StrategiesThatAreNotOneName(IConfiguration section)
+    {
+        List<(string Path, string Value)> invalid = new();
+        IConfigurationSection? rules = Child(Child(section, nameof(Sl4nConfig.Masking)), nameof(MaskingConfig.Rules));
+        if (rules is null) return invalid;
+        foreach (IConfigurationSection rule in rules.GetChildren())
+        {
+            IConfigurationSection? strategy = Child(rule, nameof(MaskingRuleConfig.Strategy));
+            if (strategy?.Value is null || MaskingRule.IsOneName(strategy.Value)) continue;
+            invalid.Add((strategy.Path, strategy.Value));
+        }
+        return invalid;
+    }
+
+    // Found among the children, not with GetSection: the path then carries each key as the user
+    // wrote it, and the error message points at their own text.
+    private static IConfigurationSection? Child(IConfiguration? parent, string key) =>
+        parent?.GetChildren().FirstOrDefault(child =>
+            string.Equals(child.Key, key, StringComparison.OrdinalIgnoreCase));
 }
