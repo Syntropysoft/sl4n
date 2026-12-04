@@ -362,8 +362,9 @@ listed here so they live in the roadmap like everything else:
         rule with `"strategy": "Shred"`, a policy with `"years": "seven"`) was **dropped silently** by
         the reflection binder (8.0.0 and 8.0.2 alike) and **throws** `InvalidOperationException` with
         the generated one, when the options are read. Everything else matched, including `"redact"`
-        and `"2"` converting, and duplicates collapsing in the set. Accepted as fail-fast; pinned by
-        tests named for it; CHANGELOG *Migrating*.
+        and `"2"` converting, and duplicates collapsing in the set. Fail-fast accepted by the user
+        (2026-12-04, «Sí, que falle»); pinned by tests named for it; CHANGELOG *Migrating*. Bump:
+        minor (1.4.0).
 
 - [ ] **Suggestion — skip the state copy when the state cannot read live data** (stockflow,
       2026-12-04, `pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`, unmeasured idea). The 1.2.0

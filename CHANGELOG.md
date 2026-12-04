@@ -6,6 +6,11 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+Next version: **minor (1.4.0)**. Nothing public is removed or changes signature: an overload
+becomes usable under Native AOT (attributes removed), and `sl4n` gains a dependency floor
+(`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). The one behavior change only reaches a
+configuration that was already wrong and was being ignored — see *Migrating*, as in 1.3.0.
+
 ### Changed
 
 - **`AddSl4n(IConfiguration)` is Native AOT safe.** `Sl4nConfig` is bound by the configuration
