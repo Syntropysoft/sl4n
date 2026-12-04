@@ -426,3 +426,14 @@ cfg.LoggingMatrix = new MatrixBuilder()
 
 **Invariant:** `level`/`category`/`message`/`exception` and per-call structured state are never
 filtered by the matrix — only scope/context fields are.
+
+## Unknowns register
+
+Every claim about MEL, ASP.NET, the runtime or NuGet that could not be validated is a `hipótesis`:
+it carries a `TODO: validar` next to the claim and a row here, in the same commit (chasis §4). The
+TODO is the anchor; this table is the index. A row leaves when the claim becomes `oficial` (doc or
+source, cited) or `empírico` (a test in this repo) — say which, in the commit that removes it.
+
+| Claim | Where the `TODO: validar` lives | How it would be validated |
+| :--- | :--- | :--- |
+| _(none open — 2026-12-04)_ | | |

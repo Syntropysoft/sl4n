@@ -65,3 +65,31 @@ gate_aot_smoke() {
     || die "the AOT binary ran and FAILED its own assertions — masking or keyed DI broke under AOT."
   ok "AOT smoke passed ($rid)"
 }
+
+# The chasis checks over the WHOLE tree, for pre-push. The pre-commit does not use this: it calls
+# the kit's nets (.githooks/chasis-pre-commit), which only look at what is staged — and at push time
+# nothing is. Exit codes of the checkers: 0 ok · 1 BLOCKS · 2 could not measure (warn loudly and let
+# it pass — a failed measurement is not a broken repo). No spec of its own: see the rule's §5.1.
+gate_chasis() {
+  local failed=0 check rc
+  if ! command -v node >/dev/null 2>&1; then
+    printf '\033[1;33m⚠ node not on PATH — chasis gates SKIPPED. Run them by hand:\033[0m\n' >&2
+    printf '  node scripts/chasis-check.mjs && node scripts/contexto-check.mjs\n' >&2
+    return 0
+  fi
+  for check in chasis-check contexto-check; do
+    [ -f "scripts/$check.mjs" ] || continue
+    step "$check"
+    rc=0
+    node "scripts/$check.mjs" >&2 || rc=$?
+    if [ "$rc" -eq 1 ]; then
+      printf '\033[1;31m✗ %s is red (what is above).\033[0m\n' "$check" >&2
+      failed=1
+    elif [ "$rc" -ge 2 ]; then
+      printf '\033[1;33m⚠ %s could not measure — letting it pass. Run: node scripts/%s.mjs\033[0m\n' "$check" "$check" >&2
+    else
+      ok "$check"
+    fi
+  done
+  [ "$failed" -eq 0 ] || die "chasis gate failed — push blocked."
+}

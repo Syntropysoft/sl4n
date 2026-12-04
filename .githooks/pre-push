@@ -5,6 +5,7 @@ set -euo pipefail
 source "$(git rev-parse --show-toplevel)/.githooks/_gate.sh"
 
 [ "${SL4N_ALLOW_MAIN:-}" = "1" ] || refuse_on_main
+gate_chasis
 require_dotnet
 gate_build
 gate_tests
