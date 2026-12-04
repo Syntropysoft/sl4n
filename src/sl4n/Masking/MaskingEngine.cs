@@ -45,17 +45,16 @@ public sealed class MaskingEngine
     }
 
     /// <summary>
-    /// Builds an engine from configuration: the built-in rules when enabled, then the custom ones
-    /// on top, each compiled with the configured ReDoS timeout.
+    /// Builds an engine from configuration: the custom rules first, each compiled with the
+    /// configured ReDoS timeout, then the built-in ones when enabled. The first match wins, so a
+    /// custom rule decides its field even when a built-in one also matches it (since 1.3.0; until
+    /// then the built-in rules went first and a custom rule could never override one).
     /// </summary>
     /// <param name="config">The masking section.</param>
     /// <param name="onMaskingError">Overrides <see cref="MaskingConfig.OnMaskingError"/> when supplied.</param>
     public static MaskingEngine Create(MaskingConfig config, Action<Exception, string>? onMaskingError = null)
     {
         List<MaskingRule> rules = new();
-
-        if (config.EnableDefaultRules)
-            rules.AddRange(DefaultRules.Build());
 
         TimeSpan timeout = config.RegexTimeoutMs > 0
             ? TimeSpan.FromMilliseconds(config.RegexTimeoutMs)
@@ -74,6 +73,10 @@ public sealed class MaskingEngine
             Regex pattern = new(rc.Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout);
             rules.Add(new MaskingRule(pattern, strategy));
         }
+
+        // After the custom rules: whoever writes a rule for a field decides that field.
+        if (config.EnableDefaultRules)
+            rules.AddRange(DefaultRules.Build());
 
         return new MaskingEngine(rules, onMaskingError ?? config.OnMaskingError);
     }

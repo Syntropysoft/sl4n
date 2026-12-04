@@ -50,7 +50,8 @@ public static class Sl4nContext
     /// <summary>
     /// Reads conceptual fields out of inbound headers using the map declared for
     /// <paramref name="source"/>. Headers with no mapping are ignored; an unknown source yields an
-    /// empty result rather than an error.
+    /// empty result rather than an error. A value longer than
+    /// <see cref="ContextConfig.MaxInboundLength"/> is left out, not cut.
     /// </summary>
     /// <param name="headers">Inbound headers, keyed lowercase.</param>
     /// <param name="source">Which <see cref="ContextConfig.Inbound"/> map to apply.</param>
@@ -63,9 +64,15 @@ public static class Sl4nContext
         if (!config.Inbound.TryGetValue(source, out Dictionary<string, string>? inboundMap))
             return ImmutableDictionary<string, string>.Empty;
 
-        return inboundMap
-            .Where(e => headers.ContainsKey(e.Value.ToLowerInvariant()))
-            .ToImmutableDictionary(e => e.Key, e => headers[e.Value.ToLowerInvariant()]);
+        int max = config.MaxInboundLength;
+        ImmutableDictionary<string, string>.Builder fields = ImmutableDictionary.CreateBuilder<string, string>();
+        foreach (KeyValuePair<string, string> e in inboundMap)
+        {
+            if (!headers.TryGetValue(e.Value.ToLowerInvariant(), out string? value)) continue;
+            if (max > 0 && value.Length > max) continue;   // caller-controlled size: discard, never cut
+            fields[e.Key] = value;
+        }
+        return fields.ToImmutable();
     }
 
     /// <summary>
