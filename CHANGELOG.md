@@ -6,6 +6,8 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-04
+
 ### Fixed
 
 - **A log whose state reads live data no longer kills the worker** (reported by stockflow against
@@ -157,6 +159,7 @@ honest.
   and the logger call gets *faster*, so a pipeline regression could show up as a benchmark win.
   The new benchmark times `Build()` over one event with no channel and no transports.
 
+[1.2.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.1.0
 
 ## [1.0.6] — 2026-08-08

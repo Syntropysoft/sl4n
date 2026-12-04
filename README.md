@@ -17,9 +17,26 @@ NativeAOT-compatible.
 
 ---
 
+## What's new in 1.2.0
+
+A fix release with two new counters. Nothing existing changes shape. Full detail in
+[CHANGELOG.md](./CHANGELOG.md).
+
+- **An ASP.NET request no longer stops your logging.** The "Request finished" log reads the
+  request's `HttpContext` when enumerated; 1.1.0 read it on the background worker, after the context
+  was recycled, and the exception ended the worker for the life of the process. The state is now
+  copied on the logging thread, and no entry can end the worker. [→](#reliability--observability)
+- **Logging never throws to the caller**, now also when the formatter, the state or your
+  `OnLogFailure` hook throws.
+- **Drops are counted.** `Sl4nStatsSnapshot.ChannelDrops` counts what the bounded channel discarded
+  under pressure (it used to drop silently); `FailedEntries` counts entries that failed while read or
+  built.
+- **The cost:** one allocation more per log call that carries state — measured in
+  [Performance](#performance).
+
 ## What's new in 1.1.0
 
-Additive — nothing existing changes shape. Full detail in [CHANGELOG.md](./CHANGELOG.md).
+Additive — nothing existing changes shape.
 
 - **One sink can receive the truth.** Masking runs before the transport loop, so every sink used to
   get the same redacted entry — right for consoles, wrong for the audit ledger, where
