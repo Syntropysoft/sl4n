@@ -21,6 +21,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Transitive pin: Microsoft.Extensions.Hosting 8.0.0 brings System.Text.Json 8.0.0, which
+         carries High advisories, and the CI fails on any (ci.yml, "Vulnerable packages"). -->
+    <PackageReference Include="System.Text.Json" Version="8.0.6" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\sl4n\sl4n.csproj" />
   </ItemGroup>
 

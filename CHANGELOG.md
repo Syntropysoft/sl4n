@@ -8,6 +8,17 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ### Changed — internal
 
+- **CI fails on a High or Critical package advisory.** A new step in `ci.yml` runs
+  `dotnet list package --vulnerable --include-transitive` over the whole solution — the published
+  packages, the tests and the benchmarks — and fails on any High or Critical, transitive included.
+  The command exits 0 whatever it finds, so the verdict comes from its JSON; a report with
+  `problems` (a source it could not reach) fails too, since it proves nothing. Seen red on its own
+  commit in PR #17 before the bump below.
+- **The dev projects no longer pull vulnerable packages.** Pinned in `sl4n.Tests`:
+  `System.Text.Json` 8.0.0 → 8.0.6 (GHSA-hh2w-p6rv-4g7w, GHSA-8g4q-xg66-9fp4), `System.Net.Http`
+  4.3.0 → 4.3.4 (GHSA-7jgj-8wvc-jh57) and `System.Text.RegularExpressions` 4.3.0 → 4.3.1
+  (GHSA-cmhx-cq75-c4mj); in `sl4n.Benchmarks`, `System.Text.Json` → 8.0.6. All High, all
+  transitive. The three published packages had none and are unchanged.
 - **CI installs the packed `.nupkg` and runs it under Native AOT.** A new job, `package-smoke`
   (`scripts/package-smoke.sh`), packs `sl4n`, `sl4n.AspNetCore` and `sl4n.Testing` into a local
   feed, installs them into `samples/sl4n.PackageTest` — no `ProjectReference`, `sl4n*` mapped to

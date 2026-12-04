@@ -123,8 +123,8 @@ decisión; uno sin escribir es un verde que miente.
 
 | Capa | Gate que la mira |
 | :--- | :--- |
-| `src/` y `tests/` | CI (`ci.yml`): build, tests y smoke AOT en linux-x64 · `.githooks/pre-commit`: build y tests · `.githooks/pre-push`: build, tests y smoke AOT |
-| `benchmarks/` | se compila con la solución; `benchmarks.yml` corre en push a `main`, informativo, nada lo compara contra una línea base |
+| `src/` y `tests/` | CI (`ci.yml`): build, tests y smoke AOT en linux-x64 · advisories High/Critical de NuGet en toda la solución, transitivos incluidos (`dotnet list package --vulnerable`) · `.githooks/pre-commit`: build y tests · `.githooks/pre-push`: build, tests y smoke AOT |
+| `benchmarks/` | se compila con la solución; el paso de advisories del CI lo cubre igual que a `src/`; `benchmarks.yml` corre en push a `main`, informativo, nada lo compara contra una línea base |
 | `.claude/`, `.githooks/` y `scripts/` | CI (job `chasis`): `node scripts/chasis-check.mjs`, `node scripts/contexto-check.mjs` y los specs de los dos y de las redes del `pre-commit` · `.githooks/pre-commit`: las redes del kit (`.githooks/chasis-pre-commit`, invocadas, no copiadas) · `.githooks/pre-push`: los dos checks sobre todo el árbol (`gate_chasis` en `.githooks/_gate.sh`) |
 | `README.md`, `llms.txt`, `CHANGELOG.md`, `PARITY-ROADMAP.md` | nada |
 | los `.nupkg` | CI (job `package-smoke`): `scripts/package-smoke.sh` los empaqueta, los instala desde un feed local en un consumidor limpio y ejecuta su binario AOT · `publish.yml` los empaqueta con el tag `v*` y los sube |
