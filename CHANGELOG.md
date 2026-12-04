@@ -8,9 +8,9 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 Next version: **minor (1.4.0)**. Nothing public is removed or changes signature: an overload
 becomes usable under Native AOT (attributes removed), and `sl4n` gains a dependency floor
-(`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). The one behavior change only reaches a
-configuration that was already wrong and was being ignored or misread — see *Migrating*, as in
-1.3.0.
+(`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). The behavior changes only reach a
+configuration, or a rule built in code, that was already wrong and was being ignored, misread or
+let through in clear — see *Migrating*, as in 1.3.0.
 
 ### Changed
 
@@ -39,6 +39,18 @@ configuration that was already wrong and was being ignored or misread — see *M
   (`sl4n:loggingMatrix:error must be an array of field names, e.g. ["*"]`). The same happens when a
   single value is laid over an array (an environment variable over `appsettings.json`), which the
   binder ignored. Only configuration is checked: an empty level set in code is still accepted.
+
+### Fixed
+
+- **A masking strategy outside the enum no longer lets the value through in clear.** An enum takes
+  any number, and both configuration binders produce one: `"strategy": "99"` binds as
+  `(MaskingStrategy)99`, `"strategy": "Redact, LastFour"` as `(MaskingStrategy)6`. `MaskingRule`
+  had no arm for it and returned the value as it came — and since 1.3.0 custom rules run before the
+  defaults, so `{ "pattern": "^password$", "strategy": "99" }` beat the default `[REDACTED]` and
+  `password` went out in clear. Now such a rule stops the host from starting:
+  `MaskingEngine.Create` throws `Sl4nConfigurationException` naming the rule's index, pattern and
+  strategy, and the `MaskingRule` constructor throws `ArgumentOutOfRangeException` for a cast built
+  in code. Raised where the services are built, never from the logging path.
 
 ### Changed — internal
 
@@ -78,6 +90,9 @@ configuration that was already wrong and was being ignored or misread — see *M
   entry of your configuration was being ignored: fix the value the message names.
 - If it fails with `sl4n:loggingMatrix:<level> must be an array of field names`, write that level
   as an array: `"error": ["*"]`, or `sl4n__loggingMatrix__error__0=*` in the environment.
+- If it fails with `Masking rule N (pattern '…') has strategy '…', which is not a MaskingStrategy`,
+  that rule was letting its field through in clear: use one of `FullMask`, `Email`, `LastFour`,
+  `Custom`, `Redact`.
 - With `IOptionsMonitor<Sl4nConfig>` and a configuration that reloads, a bad value now makes the
   reload throw where the bad entry used to be dropped; it already did for a bad scalar.
 

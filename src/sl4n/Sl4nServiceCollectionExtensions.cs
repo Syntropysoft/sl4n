@@ -20,7 +20,9 @@ public static class Sl4nServiceCollectionExtensions
     /// <para>A configuration that would not bind as written fails when the options are first read,
     /// at host start: a value that does not convert — inside a masking rule or a retention policy
     /// too — throws <see cref="InvalidOperationException"/>, and a <c>loggingMatrix</c> level that is
-    /// not a non-empty array throws <see cref="OptionsValidationException"/>.</para>
+    /// not a non-empty array throws <see cref="OptionsValidationException"/>. A masking rule whose
+    /// strategy is not a <see cref="MaskingStrategy"/>, or a retention policy with more than one
+    /// unit, throws <see cref="Sl4nConfigurationException"/> when the services are built.</para>
     /// </summary>
     public static IServiceCollection AddSl4n(
         this IServiceCollection services,

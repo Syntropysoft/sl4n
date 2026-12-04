@@ -16,8 +16,15 @@ public sealed class MaskingRule
     /// <param name="keyPattern">Matched against the field name. Prefer <see cref="MaskingPatterns"/>' source-generated regexes.</param>
     /// <param name="strategy">How to redact a matching value.</param>
     /// <param name="customMask">Required when <paramref name="strategy"/> is <see cref="MaskingStrategy.Custom"/>. It must not throw; if it does, the field is redacted fail-secure and <c>OnMaskingError</c> fires.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="strategy"/> is not a member of
+    /// <see cref="MaskingStrategy"/> (a cast such as <c>(MaskingStrategy)99</c>): there is no way to
+    /// know how it should redact, and until 1.3.0 such a rule let the value through in clear.</exception>
     public MaskingRule(Regex keyPattern, MaskingStrategy strategy, Func<string, string>? customMask = null)
     {
+        if (!IsKnown(strategy))
+            throw new ArgumentOutOfRangeException(nameof(strategy), strategy,
+                $"Not a {nameof(MaskingStrategy)}. Use one of: {KnownNames}.");
+
         _keyPattern = keyPattern;
         _strategy   = strategy;
         _customMask = customMask;
@@ -34,8 +41,20 @@ public sealed class MaskingRule
         MaskingStrategy.LastFour => MaskLastFour(value),
         MaskingStrategy.Custom   => _customMask!(value),
         MaskingStrategy.Redact   => MaskingEngine.Redacted,
-        _                        => value
+        // Unreachable: the constructor rejects anything else. Fail-secure if it ever is not.
+        _                        => MaskingEngine.Redacted
     };
+
+    /// <summary>
+    /// True for a member of <see cref="MaskingStrategy"/>. An enum accepts any number — and both
+    /// configuration binders produce one from <c>"99"</c> or <c>"Redact, LastFour"</c> — so a
+    /// strategy is checked before a rule is built. Listed by hand: no reflection, Native AOT safe.
+    /// </summary>
+    internal static bool IsKnown(MaskingStrategy strategy) => strategy is
+        MaskingStrategy.FullMask or MaskingStrategy.Email or MaskingStrategy.LastFour
+        or MaskingStrategy.Custom or MaskingStrategy.Redact;
+
+    internal const string KnownNames = "FullMask, Email, LastFour, Custom, Redact";
 
     private static string MaskEmail(string value)
     {
