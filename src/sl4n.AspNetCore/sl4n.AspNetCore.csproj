@@ -15,8 +15,8 @@
 
     <!-- Package identity -->
     <PackageId>sl4n.AspNetCore</PackageId>
-    <Version>1.1.0</Version>
-    <PackageReleaseNotes>1.0.6 - docs only: NuGet-safe README (plain Markdown header, no logo). Ships the 1.0.5 fixes: the log message no longer leaks masked values, DisposeAsync is idempotent so a clean host shutdown no longer throws, plus durable-transport outage callbacks and faster masking. See CHANGELOG.md.</PackageReleaseNotes>
+    <Version>1.2.0</Version>
+    <PackageReleaseNotes>1.2.0 - fixes a log whose state reads live data (ASP.NET's Request finished log) killing the transport worker: the state is now copied on the logging thread. No entry kills the worker; a throwing formatter, state or OnLogFailure hook no longer reaches the caller. New counters: Sl4nStatsSnapshot.ChannelDrops and FailedEntries. See CHANGELOG.md.</PackageReleaseNotes>
     <Authors>Syntropy</Authors>
     <Company>Syntropy</Company>
     <Product>sl4n</Product>

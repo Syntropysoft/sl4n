@@ -9,6 +9,8 @@ internal sealed class Sl4nLogger : ILogger
     private readonly ChannelWriter<RawLogEvent>  _writer;
     private readonly Task                        _completion;
     private readonly IExternalScopeProvider      _scopeProvider;
+    private readonly Sl4nStats?                  _stats;
+    private readonly Action<Exception, string>?  _onLogFailure;
 
     // Cached static delegate — allocated once, never per-call
     private static readonly Action<object?, List<KeyValuePair<string, object?>>> _collectScope =
@@ -26,12 +28,16 @@ internal sealed class Sl4nLogger : ILogger
         string                     categoryName,
         ChannelWriter<RawLogEvent> writer,
         Task                       completion,
-        IExternalScopeProvider     scopeProvider)
+        IExternalScopeProvider     scopeProvider,
+        Sl4nStats?                 stats        = null,
+        Action<Exception, string>? onLogFailure = null)
     {
         _categoryName  = categoryName;
         _writer        = writer;
         _completion    = completion;
         _scopeProvider = scopeProvider;
+        _stats         = stats;
+        _onLogFailure  = onLogFailure;
     }
 
     // Channel closed (worker stopped) → MEL skips everything, zero allocation.
@@ -41,23 +47,84 @@ internal sealed class Sl4nLogger : ILogger
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull
         => _scopeProvider.Push(state);
 
+    // Everything that reads the caller's data happens HERE, on the logging thread, while that data
+    // is still alive. The worker only ever sees copies. MEL's state can be a view over live objects —
+    // ASP.NET's "Request finished" state reads the request's HttpContext when enumerated, and Kestrel
+    // recycles that context as soon as the request ends; read later, it is another request's, or a
+    // half-reset one that throws (stockflow, 2026-12-04, against 1.1.0: it killed the worker).
+    //
+    // Logging never throws: if reading the state, rendering the message or snapshotting the scope
+    // throws, the line still goes out with what could be read, and the failure is counted
+    // (FailedEntries) and reported through OnLogFailure — once per entry.
     public void Log<TState>(
         LogLevel logLevel, EventId eventId, TState state,
         Exception? exception, Func<TState, Exception?, string> formatter)
     {
         if (!IsEnabled(logLevel)) return;
 
+        Exception? failure = null;
+
+        KeyValuePair<string, object?>[]? fields = null;
+        if (state is IEnumerable<KeyValuePair<string, object?>> kvs)
+        {
+            try { fields = Copy(kvs); }
+            catch (Exception ex) { failure = ex; }   // emitted without its fields
+        }
+
+        string message;
+        try { message = formatter(state, exception); }
+        catch (Exception ex)
+        {
+            failure ??= ex;
+            message = OriginalFormat(fields) ?? string.Empty;   // the template is the best left
+        }
+
         // Snapshot scope now — AsyncLocal values are invisible to the background worker.
-        List<KeyValuePair<string, object?>> scopeList = new(4);
-        _scopeProvider.ForEachScope(_collectScope, scopeList);
+        List<KeyValuePair<string, object?>>? scope = new(4);
+        try { _scopeProvider.ForEachScope(_collectScope, scope); }
+        catch (Exception ex)
+        {
+            failure ??= ex;
+            scope = null;
+        }
+
+        if (failure is not null) Report(failure);
 
         _writer.TryWrite(new RawLogEvent(
             logLevel,
             _categoryName,
-            formatter(state, exception),
-            state as IEnumerable<KeyValuePair<string, object?>>,
+            message,
+            fields,
             exception,
-            scopeList.Count > 0 ? scopeList : null,
+            scope is { Count: > 0 } ? scope : null,
             DateTimeOffset.UtcNow));
+    }
+
+    // MEL's own states (FormattedLogValues, the source-generated ones, ASP.NET's) are
+    // IReadOnlyList: size the copy once and read by index, no enumerator allocated.
+    private static KeyValuePair<string, object?>[] Copy(IEnumerable<KeyValuePair<string, object?>> state)
+    {
+        if (state is not IReadOnlyList<KeyValuePair<string, object?>> list) return state.ToArray();
+
+        int count = list.Count;
+        if (count == 0) return [];
+        KeyValuePair<string, object?>[] copy = new KeyValuePair<string, object?>[count];
+        for (int i = 0; i < count; i++) copy[i] = list[i];
+        return copy;
+    }
+
+    private static string? OriginalFormat(KeyValuePair<string, object?>[]? fields)
+    {
+        if (fields is null) return null;
+        foreach (KeyValuePair<string, object?> kv in fields)
+            if (kv.Key == "{OriginalFormat}") return kv.Value as string;
+        return null;
+    }
+
+    private void Report(Exception failure)
+    {
+        _stats?.IncrFailedEntries();
+        try { _onLogFailure?.Invoke(failure, nameof(Sl4nLogger)); }
+        catch { /* the user's hook throwing must not reach the caller either */ }
     }
 }

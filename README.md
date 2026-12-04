@@ -17,9 +17,26 @@ NativeAOT-compatible.
 
 ---
 
+## What's new in 1.2.0
+
+A fix release with two new counters. Nothing existing changes shape. Full detail in
+[CHANGELOG.md](./CHANGELOG.md).
+
+- **An ASP.NET request no longer stops your logging.** The "Request finished" log reads the
+  request's `HttpContext` when enumerated; 1.1.0 read it on the background worker, after the context
+  was recycled, and the exception ended the worker for the life of the process. The state is now
+  copied on the logging thread, and no entry can end the worker. [→](#reliability--observability)
+- **Logging never throws to the caller**, now also when the formatter, the state or your
+  `OnLogFailure` hook throws.
+- **Drops are counted.** `Sl4nStatsSnapshot.ChannelDrops` counts what the bounded channel discarded
+  under pressure (it used to drop silently); `FailedEntries` counts entries that failed while read or
+  built.
+- **The cost:** one allocation more per log call that carries state — measured in
+  [Performance](#performance).
+
 ## What's new in 1.1.0
 
-Additive — nothing existing changes shape. Full detail in [CHANGELOG.md](./CHANGELOG.md).
+Additive — nothing existing changes shape.
 
 - **One sink can receive the truth.** Masking runs before the transport loop, so every sink used to
   get the same redacted entry — right for consoles, wrong for the audit ledger, where
@@ -444,13 +461,16 @@ Three safety properties hold on every log:
 
 - **Sanitization.** Control characters and ANSI escape sequences are stripped from the message and field values before any transport sees them — a value can't inject a fake log line. (The exception blob is left intact so stack-trace newlines survive.)
 - **Transport isolation.** If one transport throws, the others still receive the entry and the worker keeps running. The failure is counted and surfaced via `OnLogFailure`.
+- **No entry kills the worker.** The structured state is copied on the logging thread, while the data it reads is still alive — ASP.NET's "Request finished" state reads the request's `HttpContext`, which is recycled the moment the request ends. An entry that still fails to build is skipped, counted in `FailedEntries` and reported through `OnLogFailure`; the next one goes out.
 - **Masking never throws.** A custom-mask error or a regex timeout redacts that field fail-secure and fires `OnMaskingError`.
 
 Runtime counters are exposed via `Sl4nStats` — the `getStats()` equivalent — resolvable from DI:
 
 ```csharp
 Sl4nStatsSnapshot s = provider.GetRequiredService<Sl4nStats>().Snapshot();
-// s.LogsProcessed · s.TransportFailures · s.DroppedEntries · s.MaskingFailures
+// s.LogsProcessed · s.TransportFailures · s.MaskingFailures
+// s.ChannelDrops  — the bounded channel (4096) discarded the oldest entries: the worker fell behind
+// s.FailedEntries — an entry failed while read or built (also reported through OnLogFailure)
 
 services.AddSl4n(cfg =>
 {
@@ -505,10 +525,12 @@ services.AddSl4n(configuration.GetSection("sl4n"));
 
 ## Performance
 
-**Allocations don't vary by machine and ratios travel well — read the story off those, not the raw
-nanoseconds.** The ns below are one BenchmarkDotNet run on x86/Windows (.NET 8); an Apple M2, where
-much of the work was done, posts materially lower absolute times and a tighter gap to plain MEL. One
-`LogInformation` call, active scope (`correlationId` + `traceId`), masked `Email` field:
+**Every comparison here holds for the run it comes from — not across machines or runtimes.**
+Nanoseconds move with the CPU, and allocations move with the .NET version: the same libraries
+allocate differently on .NET 8 and .NET 11. One `LogInformation` call, active scope
+(`correlationId` + `traceId`), masked `Email` field (`ComparativeBenchmark`).
+
+**sl4n 1.1.0, x86/Windows, .NET 8:**
 
 | Method | Allocated | Mean (x86/Win — indicative) | Ratio |
 |--------|----------:|----------------------------:|------:|
@@ -518,10 +540,24 @@ much of the work was done, posts materially lower absolute times and a tighter g
 | **sl4n (scope + masking, null transport)** | **494 B** | **490 ns** | **12.4** |
 | Serilog (scope, no sinks, via MEL) | 712 B | 1,434 ns | 36.4 |
 
-- **Allocation — the portable number: sl4n 494 B.** Less than a plain MEL scope (792 B), about the
-  same as NLog (496 B), ~30% below Serilog (712 B) — *while doing PII masking that none of them do*.
-- **Comfortably faster than Serilog** on every machine tested (~3× here).
-- Slower in raw ns than a no-masking MEL/NLog — and that gap narrows on ARM/M2. Either way it's the
+**sl4n 1.2.0 (and 1.1.0 for reference), Apple M2, .NET 11:**
+
+| Method | Allocated | Mean | Ratio |
+|--------|----------:|-----:|------:|
+| MEL no-op (NullLogger) | 72 B | 25 ns | 1.00 |
+| MEL working (scope + dict, no masking) | 688 B | 173 ns | 6.9 |
+| NLog (scope, NullTarget, via MEL) | 504 B | 178 ns | 7.0 |
+| Serilog (scope, no sinks, via MEL) | 608 B | 241 ns | 9.6 |
+| **sl4n 1.2.0 (scope + masking, null transport)** | **827 B** | **333 ns** | **13.2** |
+| sl4n 1.1.0, same machine | 601 B | 285 ns | 11.0 |
+
+- **On x86/.NET 8 (1.1.0):** sl4n allocated less than a plain MEL scope, about the same as NLog and
+  ~30% below Serilog, and ran ~3× faster than Serilog — *while doing PII masking that none of them do*.
+- **On Apple M2/.NET 11 the picture is different:** Serilog is faster than sl4n there, and since
+  1.2.0 it also allocates less. The extra 226 B and 48 ns of 1.2.0 are the copy of the log state on
+  the logging thread — the price of the worker never reading a request that is already over (see
+  *Reliability & observability*).
+- Slower in raw ns than a no-masking MEL/NLog on both machines. Either way it's the
   **asynchronous handoff**, not masking: `LogInformation` only snapshots scope + enqueues; masking,
   matrix filtering and sanitization run on a background worker, off the request's hot path. The number
   is caller-observed latency, *not* the cost of masking.
@@ -529,6 +565,9 @@ much of the work was done, posts materially lower absolute times and a tighter g
 > Under this tight loop the `sl4n` row is bimodal (fastest ~330 ns, on par with NLog): firing logs
 > back-to-back saturates the async channel, so queued entries survive to Gen1 and add GC jitter. Real
 > apps log sparsely — the channel drains between calls and this doesn't appear.
+
+> `Sl4nLoggerBenchmark` (masking on, no scope), same machine: 1.1.0 579 B / 211 ns → 1.2.0
+> 688 B / 252 ns. The x86/Windows table has not been re-measured with 1.2.0.
 
 ---
 
@@ -585,6 +624,10 @@ The repo ships its gate as git hooks. One command per clone:
 ```bash
 git config core.hooksPath .githooks
 ```
+
+Both hooks first refuse to run on `main`: it is the published branch and only moves through a
+merged PR. `git checkout main` for a tag leaves you sitting there, which is exactly how an
+accidental commit happens. Override for a genuine hotfix with `SL4N_ALLOW_MAIN=1`.
 
 **pre-commit** builds and runs the suite (~15 s). **pre-push** adds the NativeAOT smoke: it
 publishes a real consumer app and *executes* the binary (~10 s more). Compiling proves it links;

@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Fast gate: nothing lands in a commit that does not build clean and pass the suite.
-# The AOT smoke is on pre-push instead — it takes ~40s and a commit should not.
+# The AOT smoke is on pre-push instead — it takes ~40s and a commit should not. The chasis nets
+# run first: they live in .githooks/chasis-pre-commit (chasis-kit), which this hook CALLS instead of
+# copying, so scripts/pre-commit.spec.mjs keeps testing them. Each net runs only when the commit
+# touches what it reads. --sin-guarda-de-rama: refuse_on_main above is this repo's guard of main.
 set -euo pipefail
 source "$(git rev-parse --show-toplevel)/.githooks/_gate.sh"
 
+[ "${SL4N_ALLOW_MAIN:-}" = "1" ] || refuse_on_main
+"$REPO_ROOT/.githooks/chasis-pre-commit" --sin-guarda-de-rama || exit 1
 require_dotnet
 gate_build
 gate_tests

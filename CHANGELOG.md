@@ -6,6 +6,43 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-04
+
+### Fixed
+
+- **A log whose state reads live data no longer kills the worker** (reported by stockflow against
+  1.1.0). MEL's state can be a view over live objects: ASP.NET's "Request finished" log
+  (`HostingRequestFinishedLog`) reads the request's `HttpContext` when enumerated. The worker read it
+  later, on its own thread — after Kestrel had recycled that context — and a
+  `NullReferenceException` from `FeatureReferences.UpdateCached` ended it: not one more line was
+  written for the life of the process, nothing counted it, and the exception surfaced at host
+  shutdown. `Sl4nLogger.Log` now copies the state's pairs on the logging thread, while the request is
+  alive, and the worker only reads the copy. Reproduced with a real `TestServer` request in
+  `RequestFinishedLogTests`.
+- **No entry kills the worker.** One that still throws while built (e.g. an exception whose
+  `ToString()` throws) is skipped, counted and reported through `OnLogFailure`; the worker keeps
+  draining. Until 1.1.0 only `ObjectDisposedException` was caught.
+- **Logging never throws to the caller, now also when the message formatter or the state throws.**
+  The line is written with what could be read: without the state's fields, or with the template as
+  the message when the formatter throws.
+- **A throwing `OnLogFailure` hook can no longer take the worker down** (or reach the caller).
+
+### Added
+
+- `Sl4nStatsSnapshot.ChannelDrops` — entries the bounded channel discarded under pressure. Closes
+  the known gap where `DropOldest` dropped silently while `DroppedEntries` read 0 (stockflow: 20,000
+  lines in a burst, 5,141 written, `DroppedEntries` 0).
+- `Sl4nStatsSnapshot.FailedEntries` — entries that failed while read or built. Both are init
+  properties, not positional parameters: the snapshot's constructor and `Deconstruct` are unchanged.
+
+### Changed
+
+- `DroppedEntries` is no longer incremented: its only cause — the worker reading a disposed lazy
+  state — is gone. It stays in the snapshot for compatibility.
+- One allocation more per log call that carries state: the copy of its pairs, paid by the caller.
+  Measured on Apple M2 / .NET 11 with the repo's benchmarks, 1.1.0 → 1.2.0: `ComparativeBenchmark`
+  `sl4n` row 601 B / 285 ns → 827 B / 333 ns; `Sl4nLoggerBenchmark` 579 B / 211 ns → 688 B / 252 ns.
+
 ## [1.1.0] — 2026-08-23
 
 Additive throughout — nothing existing changes shape, no migration needed. Three features that
@@ -122,6 +159,7 @@ honest.
   and the logger call gets *faster*, so a pipeline regression could show up as a benchmark win.
   The new benchmark times `Build()` over one event with no channel and no transports.
 
+[1.2.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.1.0
 
 ## [1.0.6] — 2026-08-08

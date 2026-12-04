@@ -52,3 +52,27 @@ jobs:
 
       - name: Execute the AOT binary
         run: ./out-aot/sl4n.AotSmoke
+
+  # The agent's tooling (.claude/, .githooks/, scripts/) is a layer no other gate reads: the hooks
+  # are wired per machine and can be bypassed, so the only place it is checked for everyone is
+  # here. The specs are the kit's own and run green in any repo (fixtures are throwaway git repos).
+  chasis:
+    name: Chasis (agent tooling)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: chasis-check
+        run: node scripts/chasis-check.mjs
+
+      - name: contexto-check
+        run: node scripts/contexto-check.mjs
+
+      - name: Specs of the chasis gates
+        run: node --test scripts/chasis-check.spec.mjs scripts/contexto-check.spec.mjs scripts/pre-commit.spec.mjs
