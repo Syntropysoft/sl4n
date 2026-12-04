@@ -9,6 +9,9 @@ jobs:
   publish:
     name: Pack & Push
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # lets the job request the OIDC token NuGet/login exchanges
 
     steps:
       - uses: actions/checkout@v4
@@ -36,5 +39,15 @@ jobs:
       - name: Pack sl4n.Testing
         run: dotnet pack src/sl4n.Testing/sl4n.Testing.csproj --no-build --configuration Release --output ./nupkgs
 
+      # Trusted Publishing: GitHub's OIDC token is exchanged for a NuGet API key that lives one hour,
+      # so there is no long-lived secret to expire (the NUGET_API_KEY secret did, 2026-12-04, and
+      # left v1.2.0 tagged but unpublished). Needs the nuget.org policy for Syntropysoft/sl4n +
+      # publish.yml, owner gabys-sl. https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing
+      - name: NuGet login (OIDC → short-lived API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: gabys-sl   # the nuget.org profile name that owns the packages — public, not an email
+
       - name: Push to NuGet
-        run: dotnet nuget push ./nupkgs/*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: dotnet nuget push ./nupkgs/*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
