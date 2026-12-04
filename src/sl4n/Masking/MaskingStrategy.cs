@@ -17,5 +17,12 @@ public enum MaskingStrategy
     /// treated as <see cref="FullMask"/> (over-mask rather than under-mask); construct a
     /// <see cref="MaskingRule"/> directly to supply the function.
     /// </summary>
-    Custom
+    Custom,
+
+    /// <summary>
+    /// Replace the whole value with <c>[REDACTED]</c>, whatever its length — <c>hunter2</c> and a
+    /// 900-character JWT come out the same. The built-in rules use it for credentials, as
+    /// SyntropyLog does, because a credential's length already says what kind it is.
+    /// </summary>
+    Redact
 }

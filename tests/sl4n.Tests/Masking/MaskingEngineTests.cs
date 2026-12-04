@@ -35,7 +35,7 @@ public sealed class MaskingEngineTests
             .Should().Be("j******e@example.com");  // john.doe = 8 chars → j + 6 * + e
     }
 
-    // ── FullMask ──────────────────────────────────────────────────────────────
+    // ── Credentials: redacted whole (since 1.3.0; until then, one asterisk per character) ──
 
     [Theory]
     [InlineData("password")]
@@ -47,11 +47,22 @@ public sealed class MaskingEngineTests
     [InlineData("auth")]
     [InlineData("jwt")]
     [InlineData("bearer")]
-    public void FullMask_Field_IsFullyMasked(string fieldName)
+    public void Credential_Field_IsRedacted(string fieldName)
     {
-        string value = "super-secret-value";
-        Apply((fieldName, value))[fieldName]
-            .Should().Be(new string('*', value.Length));
+        Apply((fieldName, "super-secret-value"))[fieldName]
+            .Should().Be("[REDACTED]");
+    }
+
+    [Fact]
+    public void FullMask_OnACustomRule_StillMasksOneAsteriskPerCharacter()
+    {
+        MaskingEngine engine = MaskingEngine.Create(new MaskingConfig
+        {
+            EnableDefaultRules = false,
+            Rules = { new MaskingRuleConfig { Pattern = "^cvv$", Strategy = MaskingStrategy.FullMask } },
+        });
+
+        ApplyWith(engine, ("cvv", "1234"))["cvv"].Should().Be("****");
     }
 
     // ── LastFour ──────────────────────────────────────────────────────────────
@@ -112,7 +123,7 @@ public sealed class MaskingEngineTests
 
         result["email"].Should().Be("j**n@example.com");
         result["amount"].Should().Be(299.90m);
-        result["password"].Should().Be(new string('*', "secret123".Length));
+        result["password"].Should().Be("[REDACTED]");
     }
 
     [Fact]
@@ -168,8 +179,34 @@ public sealed class MaskingEngineTests
         ApplyWith(engine, ("cvv", "123"))["cvv"].Should().Be("***");
     }
 
+    // stockflow's criterion 2 (2026-12-04): whoever writes a rule for a field decides that field.
+    // Until 1.3.0 the defaults were evaluated first and a custom rule could never win.
     [Fact]
-    public void ConfigRule_IsAppendedOnTopOfDefaults()
+    public void CustomRule_OverridesDefault_Phone()
+    {
+        MaskingEngine engine = MaskingEngine.Create(new MaskingConfig
+        {
+            EnableDefaultRules = true,
+            Rules = { new MaskingRuleConfig { Pattern = "(?i)phone", Strategy = MaskingStrategy.FullMask } },
+        });
+
+        ApplyWith(engine, ("Phone", "1155554444"))["Phone"].Should().Be("**********");
+    }
+
+    [Fact]
+    public void CustomRule_OverridesDefault_Email()
+    {
+        MaskingEngine engine = MaskingEngine.Create(new MaskingConfig
+        {
+            EnableDefaultRules = true,
+            Rules = { new MaskingRuleConfig { Pattern = "(?i)email", Strategy = MaskingStrategy.Redact } },
+        });
+
+        ApplyWith(engine, ("Email", "ana@example.com"))["Email"].Should().Be("[REDACTED]");
+    }
+
+    [Fact]
+    public void ConfigRule_IsAddedAlongsideTheDefaults()
     {
         MaskingEngine engine = MaskingEngine.Create(new MaskingConfig
         {
@@ -272,7 +309,7 @@ public sealed class MaskingEngineTests
         engine.DecisionCacheSize.Should().Be(MaskingEngine.DecisionCacheMax);
 
         // A brand-new sensitive key AFTER the cap still masks (pays the scan, isn't stored).
-        ApplyWith(engine, ("password", "hunter2"))["password"].Should().Be("*******");
+        ApplyWith(engine, ("password", "hunter2"))["password"].Should().Be("[REDACTED]");
         engine.DecisionCacheSize.Should().Be(MaskingEngine.DecisionCacheMax);
     }
 

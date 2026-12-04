@@ -83,7 +83,7 @@ public sealed class MessageMaskingTests
             template:  "{{json}} {password} {Missing}",
             ("password", "hunter2")));
 
-        entry["message"].Should().Be("{json} ******* {Missing}");
-        entry["password"].Should().Be("*******");
+        entry["message"].Should().Be("{json} [REDACTED] {Missing}");
+        entry["password"].Should().Be("[REDACTED]");
     }
 }

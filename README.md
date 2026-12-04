@@ -17,6 +17,20 @@ NativeAOT-compatible.
 
 ---
 
+## What's new in 1.3.0
+
+The default masking rules are now SyntropyLog's. **More fields are masked**, and credentials change
+how they come out — see *Migrating* in [CHANGELOG.md](./CHANGELOG.md).
+
+- **Compound names are masked.** `RefreshToken`, `access_token`, `ClientSecret`: each built-in term
+  now matches anywhere in the field name, as in SyntropyLog. Until 1.2.0 only the exact name
+  matched, so these went out in clear. [→](#masking)
+- **Credentials don't show their length.** They come out as `[REDACTED]`, via the new
+  `MaskingStrategy.Redact`, instead of one `*` per character.
+- **Your rule wins.** Custom masking rules are evaluated before the built-in ones.
+- **An inbound id can't inflate your logs.** A context header longer than
+  `ContextConfig.MaxInboundLength` (128) is discarded, and regenerated if it is in `autoGenerate`.
+
 ## What's new in 1.2.0
 
 A fix release with two new counters. Nothing existing changes shape. Full detail in
@@ -134,7 +148,7 @@ With Serilog/NLog/MEL you **write logging**. With sl4n you **declare observabili
 | Instead of… | You declare… | sl4n does automatically |
 |---|---|---|
 | Threading `correlationId` through every method | `app.UseSl4n()` | Extracts inbound headers, pushes context to every log in the request via `AsyncLocal` |
-| Scrubbing sensitive fields before logging | `"masking": { "enableDefaultRules": true }` | Masks email, password, token, card, ssn, phone on every log |
+| Scrubbing sensitive fields before logging | `"masking": { "enableDefaultRules": true }` | Masks email, phone, card, ssn and redacts credentials (`RefreshToken`, `ClientSecret`, …) on every log |
 | Repeating `BeginScope(new { correlationId })` everywhere | Configured once | Scope opened by the middleware — available to every `ILogger` in the call chain |
 | Deciding which fields each level logs | `loggingMatrix` | Whitelists context fields per level; the rest never reach a transport |
 | Building outbound headers per downstream target | `context.outbound` | `Sl4nDelegatingHandler` injects the right wire names per destination |
@@ -228,31 +242,50 @@ Always define `default`. When no matrix is configured, every context field passe
 ## Masking
 
 Masking runs automatically on every entry before it reaches any transport, matched **by field name**.
+Each built-in term matches **anywhere in the name**, case-insensitive — the same rules as
+SyntropyLog — so `RefreshToken`, `refresh_token`, `AccessToken` and `ClientSecret` are covered, not
+only `token`.
 
 | Field key (examples) | Strategy | Result |
 |---|---|---|
-| `email`, `mail` | Email — first + last char | `j**n@example.com` |
-| `password`, `pass`, `pwd`, `secret` | Full mask | `**********` |
-| `token`, `key`, `auth`, `jwt`, `bearer` | Full mask | `**********` |
-| `credit_card`, `card_number` | Last four | `************1234` |
-| `ssn`, `social_security` | Last four | `*****6789` |
-| `phone`, `mobile`, `tel` | Last four | `******4567` |
+| `credit_card`, `CardNumber`, `payment_number` | Last four | `************1234` |
+| `ssn`, `SocialSecurityNumber` | Last four | `*****6789` |
+| `email`, `user_email`, `EmailAddress`, exactly `mail` | Email — first + last char | `j**n@example.com` |
+| `phone`, `PhoneNumber`, `mobile_number`, exactly `mobile` or `tel` | Last four | `******4567` |
+| `password`, `pass`, `pwd`, `secret` — and `ClientSecret`, `user_password` | Redact | `[REDACTED]` |
+| `token`, `key`, `jwt`, `bearer` — and `RefreshToken`, `access_token`, `api_key`, `privateKey` | Redact | `[REDACTED]` |
+| `auth`, `Authorization`, `credential`, `ConnectionString`, `session_id` | Redact | `[REDACTED]` |
 
-Keep the defaults on and add your own rules **on top** — matched by field name. Reference `MaskKeys` instead of string literals to keep patterns out of secret scanners (Sonar S2068):
+The first matching rule wins, in that order. Credentials come out as `[REDACTED]` whatever their
+length: a credential's length already says what kind it is (a JWT, a provider's opaque token).
+Matching inside the name over-masks on purpose — `Monkey` contains `key`, `author` contains `auth`,
+`passport` contains `pass`, and they are masked too, as in SyntropyLog. `mail`, `mobile` and `tel`
+are the exception: only the exact name, or `mailbox` and `hotel` would be masked.
+
+Add your own rules — matched by field name and **evaluated before the defaults**, so a rule of yours
+decides its field even when a default one also matches it. Reference `MaskKeys` instead of string
+literals to keep patterns out of secret scanners (Sonar S2068):
 
 ```json
 "masking": {
   "enableDefaultRules": true,
   "regexTimeoutMs": 100,
-  "rules": [ { "pattern": "^(cvv|cvc|securityCode)$", "strategy": "FullMask" } ]
+  "rules": [
+    { "pattern": "^(cvv|cvc|securityCode)$", "strategy": "Redact" },
+    { "pattern": "(?i)phone", "strategy": "FullMask" }
+  ]
 }
 ```
+
+The second rule overrides the default for phones: `1155554444` comes out `**********` instead of
+`******4444`. `FullMask` writes one asterisk per character; use `Redact` when the length itself
+must not show.
 
 ```csharp
 cfg.Masking.Rules.Add(new MaskingRuleConfig
 {
-    Pattern  = MaskKeys.Pattern(MaskKeys.Token),   // ^(token|key|auth|jwt|bearer)$
-    Strategy = MaskingStrategy.FullMask,
+    Pattern  = MaskKeys.Pattern(MaskKeys.Token),   // ^(token|key|auth|jwt|bearer)$ — exact names
+    Strategy = MaskingStrategy.Redact,
 });
 ```
 
@@ -311,7 +344,7 @@ X-Correlation-ID  ->  correlationId   ->  X-Correlation-ID   /   correlationId
 X-Trace-ID        ->  traceId         ->  X-Trace-ID         /   traceId
 ```
 
-**Inbound** is handled by the ASP.NET Core middleware (`app.UseSl4n()`): it extracts the configured headers for `context.source`, auto-generates any field listed in `context.autoGenerate` (UUID), opens the propagation + log scopes for the request, and echoes response headers when `context.responseTarget` is set.
+**Inbound** is handled by the ASP.NET Core middleware (`app.UseSl4n()`): it extracts the configured headers for `context.source`, auto-generates any field listed in `context.autoGenerate` (UUID), opens the propagation + log scopes for the request, and echoes response headers when `context.responseTarget` is set. An inbound value longer than `context.maxInboundLength` (default 128 characters; a UUID is 36) is discarded, not cut — a cut id would no longer match the caller's — and generated anew if the field is in `autoGenerate`. Without the cap, one header per request would let a caller inflate every line of your logs.
 
 **Outbound** — inject the wire headers on an outgoing `HttpClient` via `Sl4nDelegatingHandler`:
 

@@ -46,6 +46,7 @@ if (!output.Contains("SMOKE-MARKER"))     return Fail("log line was never emitte
 if (output.Contains("john@example.com"))  return Fail("cleartext email leaked (message or field)");
 if (output.Contains("hunter2"))           return Fail("cleartext password leaked (message or field)");
 if (!output.Contains("j**n@example.com")) return Fail("masked email not found");
+if (!output.Contains("[REDACTED]"))       return Fail("password not redacted to [REDACTED] (since 1.3.0)");
 
 // The other half: the exempt sink must have received what the console was not allowed to see.
 // A masked audit trail proves nothing, so "no PII anywhere" is NOT the contract here.

@@ -230,6 +230,41 @@ public sealed class Sl4nMiddlewareTests : IAsyncDisposable
         body.Should().Be("my-explicit-id", "inbound header takes precedence over auto-generate");
     }
 
+    // stockflow's criterion 4: an 8,000-character id reaches no line; with AutoGenerate, one is generated.
+    [Fact]
+    public async Task Middleware_OverlongCorrelationId_IsReplacedByAGeneratedOne()
+    {
+        HttpClient client = await BuildClientAsync(cfg =>
+        {
+            cfg.Context.Source = "frontend";
+            cfg.Context.Inbound["frontend"] = new() { ["correlationId"] = "X-Correlation-Id" };
+            cfg.Context.AutoGenerate = ["correlationId"];
+        });
+        string overlong = new('x', 8000);
+
+        HttpResponseMessage response = await client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, "/").WithHeader("X-Correlation-Id", overlong));
+
+        string body = await response.Content.ReadAsStringAsync();
+        Guid.TryParse(body, out _).Should().BeTrue("the overlong id is discarded and one is generated");
+        _host!.Services.GetRequiredService<Channel<RawLogEvent>>().Writer.Complete();
+        await _host.StopAsync();
+        _transport.Entries.Should().NotBeEmpty();
+        _transport.Entries.SelectMany(e => e.Values).OfType<string>()
+            .Should().NotContain(v => v.Contains(overlong), "the overlong id must reach no line");
+    }
+
+    [Fact]
+    public async Task Middleware_OverlongCorrelationId_WithoutAutoGenerate_IsDropped()
+    {
+        HttpClient client = await BuildClientAsync("frontend", new() { ["correlationId"] = "X-Correlation-Id" });
+
+        HttpResponseMessage response = await client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, "/").WithHeader("X-Correlation-Id", new string('x', 8000)));
+
+        (await response.Content.ReadAsStringAsync()).Should().Be("not-found");
+    }
+
     [Fact]
     public async Task Middleware_AutoGenerate_WorksWithoutInboundConfig()
     {
