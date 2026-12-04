@@ -6,6 +6,19 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed — internal
+
+- **A breaking change to the public API fails the pack.** `sl4n`, `sl4n.AspNetCore` and
+  `sl4n.Testing` enable package validation against 1.3.0 (`EnablePackageValidation`,
+  `PackageValidationBaselineVersion`): `dotnet pack` compares the new package with the published
+  one and fails on a removed type or member, a changed signature and the like (the `CP`
+  diagnostics of API Compat). CI packs the three on every PR, and
+  `scripts/package-validation-canary.sh` plants a known break — `MaskingPatterns.CredentialField()`
+  made internal, in a temp copy — and requires the pack to fail with `CP0002`, so the check is seen
+  red, not only green. Until now the bump was decided by reading the diff. The baseline moves by
+  hand to each version once it is on nuget.org; a deliberate break is recorded in
+  `CompatibilitySuppressions.xml` along with the major bump.
+
 ## [1.3.0] — 2026-12-04
 
 Reported by stockflow against 1.2.0 (`pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one
