@@ -27,6 +27,9 @@ services.AddSl4n(cfg => cfg.Masking.EnableDefaultRules = true);
 // A value that does not convert — inside a rule or a policy too — throws InvalidOperationException
 // when the options are first read, at host start; a loggingMatrix level that is not an array
 // ("error": "*", "error": []) throws OptionsValidationException. Levels are arrays: ["*"].
+// A masking rule whose strategy is not a MaskingStrategy ("99", "Redact, LastFour") throws
+// Sl4nConfigurationException at host start; so does new MaskingRule(…, (MaskingStrategy)99)
+// (ArgumentOutOfRangeException). Strategies: FullMask, Email, LastFour, Custom, Redact.
 services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
 ```
 

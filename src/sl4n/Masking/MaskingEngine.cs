@@ -52,6 +52,9 @@ public sealed class MaskingEngine
     /// </summary>
     /// <param name="config">The masking section.</param>
     /// <param name="onMaskingError">Overrides <see cref="MaskingConfig.OnMaskingError"/> when supplied.</param>
+    /// <exception cref="Sl4nConfigurationException">A rule's strategy is not a member of
+    /// <see cref="MaskingStrategy"/> — <c>"strategy": "99"</c> or <c>"Redact, LastFour"</c> bind as
+    /// one. Raised where the services are built, at host start, never from the logging path.</exception>
     public static MaskingEngine Create(MaskingConfig config, Action<Exception, string>? onMaskingError = null)
     {
         List<MaskingRule> rules = new();
@@ -60,9 +63,16 @@ public sealed class MaskingEngine
             ? TimeSpan.FromMilliseconds(config.RegexTimeoutMs)
             : Regex.InfiniteMatchTimeout;
 
-        foreach (MaskingRuleConfig rc in config.Rules)
+        for (int i = 0; i < config.Rules.Count; i++)
         {
+            MaskingRuleConfig rc = config.Rules[i];
             if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;
+
+            // An undefined strategy has no safe guess: until 1.3.0 it let the value through in clear.
+            if (!MaskingRule.IsKnown(rc.Strategy))
+                throw new Sl4nConfigurationException(
+                    $"Masking rule {i} (pattern '{rc.Pattern}') has strategy '{rc.Strategy}', which is not a " +
+                    $"{nameof(MaskingStrategy)}. Use one of: {MaskingRule.KnownNames}.");
 
             // Custom cannot carry a function from config → fail-safe to FullMask (over-mask).
             MaskingStrategy strategy = rc.Strategy == MaskingStrategy.Custom

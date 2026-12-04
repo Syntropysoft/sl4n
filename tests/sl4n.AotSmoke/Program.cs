@@ -129,6 +129,26 @@ await using (ServiceProvider badProvider = badServices.BuildServiceProvider())
     catch (OptionsValidationException ex) when (ex.Message.Contains("sl4n:loggingMatrix:error")) { }
 }
 
+// A masking strategy outside the enum ("99" binds as (MaskingStrategy)99) used to let the value
+// through in clear. Now it stops the start — here too, under AOT.
+ServiceCollection undefinedStrategyServices = new();
+undefinedStrategyServices.AddSl4n(new ConfigurationBuilder()
+    .AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["sl4n:masking:rules:0:pattern"]  = "^password$",
+        ["sl4n:masking:rules:0:strategy"] = "99",
+    })
+    .Build().GetSection(Sl4nConfig.SectionName));
+await using (ServiceProvider undefinedStrategyProvider = undefinedStrategyServices.BuildServiceProvider())
+{
+    try
+    {
+        _ = undefinedStrategyProvider.GetServices<IHostedService>().ToList();
+        return Fail("a masking rule with strategy 99 was accepted under AOT");
+    }
+    catch (Sl4nConfigurationException ex) when (ex.Message.Contains("^password$")) { }
+}
+
 Console.WriteLine("AOT smoke OK — masked console output verified:");
 Console.WriteLine(output.Trim());
 Console.WriteLine("AOT smoke OK — keyed audit sink received the unmasked truth:");

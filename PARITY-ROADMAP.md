@@ -349,7 +349,7 @@ listed here so they live in the roadmap like everything else:
       `sl4n`; the other two carry the same property and are packed by the same step. The baseline
       (`PackageValidationBaselineVersion`) is moved by hand after each release.
 
-- [ ] **Bug — a masking strategy outside the enum leaves the value in clear** (found 2026-12-04
+- [x] **Bug — a masking strategy outside the enum leaves the value in clear** (found 2026-12-04
       while validating the config binder). `MaskingRule.Apply` ends in `_ => value`, and both
       binders accept a number for the enum: `{ "pattern": "^password$", "strategy": "99" }` binds as
       `(MaskingStrategy)99`, and `MaskingEngine.Create` with that rule turns `password=hunter2` into
@@ -359,6 +359,15 @@ listed here so they live in the roadmap like everything else:
       such a rule also overrides the default `[REDACTED]`. Also reachable from code with a cast.
       Likely fix, in line with `Custom` from config already falling back to `FullMask`: treat an
       undefined strategy as `FullMask` (or reject it at `Create`) — the test in red first.
+
+      **Done (2026-12-04, unreleased): rejected, not guessed** — the user's decision («Fail at
+      startup»), in line with the fail-fast of PR #20. `MaskingRule.IsKnown` (pure, listed by hand,
+      no reflection) is checked by `MaskingEngine.Create` → `Sl4nConfigurationException` with the
+      rule's index, pattern and strategy, at host start; and by the `MaskingRule` constructor →
+      `ArgumentOutOfRangeException` for a cast in code. `Apply`'s default arm now redacts
+      (unreachable, fail-secure). `MaskingStrategyOutsideEnumTests`: four tests seen red first (no
+      exception was thrown), plus a guard that every defined strategy changes the value, so the
+      next member added to the enum cannot fall through. The AOT smoke checks `"99"` too.
 
 - [ ] **Carry to SyntropyLog what 1.3.0 found** (family items, not sl4n's): custom masking rules
       evaluated before the defaults; a length cap on inbound context headers (`correlation.ts` only
