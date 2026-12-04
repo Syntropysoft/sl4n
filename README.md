@@ -508,10 +508,12 @@ services.AddSl4n(configuration.GetSection("sl4n"));
 
 ## Performance
 
-**Allocations don't vary by machine and ratios travel well — read the story off those, not the raw
-nanoseconds.** The ns below are one BenchmarkDotNet run on x86/Windows (.NET 8); an Apple M2, where
-much of the work was done, posts materially lower absolute times and a tighter gap to plain MEL. One
-`LogInformation` call, active scope (`correlationId` + `traceId`), masked `Email` field:
+**Every comparison here holds for the run it comes from — not across machines or runtimes.**
+Nanoseconds move with the CPU, and allocations move with the .NET version: the same libraries
+allocate differently on .NET 8 and .NET 11. One `LogInformation` call, active scope
+(`correlationId` + `traceId`), masked `Email` field (`ComparativeBenchmark`).
+
+**sl4n 1.1.0, x86/Windows, .NET 8:**
 
 | Method | Allocated | Mean (x86/Win — indicative) | Ratio |
 |--------|----------:|----------------------------:|------:|
@@ -521,10 +523,24 @@ much of the work was done, posts materially lower absolute times and a tighter g
 | **sl4n (scope + masking, null transport)** | **494 B** | **490 ns** | **12.4** |
 | Serilog (scope, no sinks, via MEL) | 712 B | 1,434 ns | 36.4 |
 
-- **Allocation — the portable number: sl4n 494 B.** Less than a plain MEL scope (792 B), about the
-  same as NLog (496 B), ~30% below Serilog (712 B) — *while doing PII masking that none of them do*.
-- **Comfortably faster than Serilog** on every machine tested (~3× here).
-- Slower in raw ns than a no-masking MEL/NLog — and that gap narrows on ARM/M2. Either way it's the
+**sl4n 1.2.0 (and 1.1.0 for reference), Apple M2, .NET 11:**
+
+| Method | Allocated | Mean | Ratio |
+|--------|----------:|-----:|------:|
+| MEL no-op (NullLogger) | 72 B | 25 ns | 1.00 |
+| MEL working (scope + dict, no masking) | 688 B | 173 ns | 6.9 |
+| NLog (scope, NullTarget, via MEL) | 504 B | 178 ns | 7.0 |
+| Serilog (scope, no sinks, via MEL) | 608 B | 241 ns | 9.6 |
+| **sl4n 1.2.0 (scope + masking, null transport)** | **827 B** | **333 ns** | **13.2** |
+| sl4n 1.1.0, same machine | 601 B | 285 ns | 11.0 |
+
+- **On x86/.NET 8 (1.1.0):** sl4n allocated less than a plain MEL scope, about the same as NLog and
+  ~30% below Serilog, and ran ~3× faster than Serilog — *while doing PII masking that none of them do*.
+- **On Apple M2/.NET 11 the picture is different:** Serilog is faster than sl4n there, and since
+  1.2.0 it also allocates less. The extra 226 B and 48 ns of 1.2.0 are the copy of the log state on
+  the logging thread — the price of the worker never reading a request that is already over (see
+  *Reliability & observability*).
+- Slower in raw ns than a no-masking MEL/NLog on both machines. Either way it's the
   **asynchronous handoff**, not masking: `LogInformation` only snapshots scope + enqueues; masking,
   matrix filtering and sanitization run on a background worker, off the request's hot path. The number
   is caller-observed latency, *not* the cost of masking.
@@ -533,12 +549,8 @@ much of the work was done, posts materially lower absolute times and a tighter g
 > back-to-back saturates the async channel, so queued entries survive to Gen1 and add GC jitter. Real
 > apps log sparsely — the channel drains between calls and this doesn't appear.
 
-> **1.2.0 copies the structured state on the logging thread**, so the worker never reads a request
-> that is already over (see *Reliability & observability*). That copy is paid by the caller.
-> Measured on Apple M2 / .NET 11, same benchmarks, 1.1.0 → 1.2.0: the `sl4n` row above goes
-> **601 B / 285 ns → 827 B / 333 ns**; `Sl4nLoggerBenchmark` (masking on, no scope) goes
-> **579 B / 211 ns → 688 B / 252 ns**. The table itself is the 1.1.0 x86/Windows run and has not
-> been re-measured on that machine.
+> `Sl4nLoggerBenchmark` (masking on, no scope), same machine: 1.1.0 579 B / 211 ns → 1.2.0
+> 688 B / 252 ns. The x86/Windows table has not been re-measured with 1.2.0.
 
 ---
 
