@@ -3,9 +3,11 @@
 // EXECUTED. Logs real PII through the README quick-start idiom and asserts both sides of the
 // masking exemption: the console sees redactions, the keyed audit sink sees the truth.
 // Exit 0 = the contract holds; anything else fails the aot-smoke CI job.
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Sl4n;
 
 StringWriter captured = new();
@@ -60,10 +62,79 @@ if (audit.GetValueOrDefault("Password") as string != "hunter2")
 if (audit.GetValueOrDefault("message") as string is not string m || !m.Contains("john@example.com"))
     return Fail($"audit sink got a re-rendered message instead of MEL's own: {audit.GetValueOrDefault("message")}");
 
+// AddSl4n(IConfiguration) under AOT: the binding is source-generated, so it has to fill every kind of
+// member of Sl4nConfig with no reflection — nested dictionaries, the set, the list of rules with its
+// enum, the arrays of the matrix, the policies — and the bound rule has to mask.
+IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+{
+    ["sl4n:masking:enableDefaultRules"]                 = "true",
+    ["sl4n:masking:regexTimeoutMs"]                     = "250",
+    ["sl4n:masking:rules:0:pattern"]                    = "^cuit$",
+    ["sl4n:masking:rules:0:strategy"]                   = "LastFour",
+    ["sl4n:context:source"]                             = "frontend",
+    ["sl4n:context:maxInboundLength"]                   = "64",
+    ["sl4n:context:autoGenerate:0"]                     = "correlationId",
+    ["sl4n:context:inbound:frontend:correlationId"]     = "X-Correlation-ID",
+    ["sl4n:context:outbound:http:correlationId"]        = "X-Correlation-ID",
+    ["sl4n:loggingMatrix:default:0"]                    = "correlationId",
+    ["sl4n:loggingMatrix:error:0"]                      = "*",
+    ["sl4n:retentionPolicies:sox:years"]                = "7",
+    ["sl4n:retentionPolicies:sox:class"]                = "financial",
+}).Build();
+StringWriter boundCaptured = new();
+Console.SetOut(boundCaptured);
+ServiceCollection boundServices = new();
+boundServices.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
+ServiceProvider boundProvider = boundServices.BuildServiceProvider();
+Sl4nConfig bound = boundProvider.GetRequiredService<IOptions<Sl4nConfig>>().Value;
+IHostedService boundWorker = boundProvider.GetServices<IHostedService>().Single();
+await boundWorker.StartAsync(CancellationToken.None);
+boundProvider.GetRequiredService<ILoggerFactory>().CreateLogger("AotSmoke")
+    .LogInformation("Invoice for {Cuit} BOUND-MARKER", "20-12345678-9");
+await Task.Delay(1000);
+await boundWorker.StopAsync(CancellationToken.None);
+await boundProvider.DisposeAsync();
+Console.SetOut(real);
+string boundOutput = boundCaptured.ToString();
+
+string? bindingFailure =
+    bound.Masking.RegexTimeoutMs != 250                                   ? $"regexTimeoutMs = {bound.Masking.RegexTimeoutMs}" :
+    bound.Masking.Rules is not [{ Pattern: "^cuit$", Strategy: MaskingStrategy.LastFour }] ? "masking rules not bound" :
+    bound.Context.Source != "frontend"                                    ? $"context.source = '{bound.Context.Source}'" :
+    bound.Context.MaxInboundLength != 64                                  ? $"context.maxInboundLength = {bound.Context.MaxInboundLength}" :
+    !bound.Context.AutoGenerate.SetEquals(new[] { "correlationId" })      ? "context.autoGenerate (a set) not bound" :
+    bound.Context.Inbound.GetValueOrDefault("frontend")?.GetValueOrDefault("correlationId") != "X-Correlation-ID" ? "context.inbound (dictionary of dictionaries) not bound" :
+    bound.Context.Outbound.GetValueOrDefault("http")?.GetValueOrDefault("correlationId") != "X-Correlation-ID"   ? "context.outbound not bound" :
+    bound.LoggingMatrix.GetValueOrDefault("error") is not ["*"]           ? "loggingMatrix (dictionary of arrays) not bound" :
+    bound.RetentionPolicies.GetValueOrDefault("sox") is not { Years: 7, Class: "financial" } ? "retentionPolicies (dictionary of objects) not bound" :
+    null;
+if (bindingFailure is not null) return Fail($"AddSl4n(IConfiguration) under AOT: {bindingFailure}");
+if (!boundOutput.Contains("BOUND-MARKER"))  return Fail($"configuration-bound pipeline never emitted\n{boundOutput}");
+if (boundOutput.Contains("20-12345678-9"))  return Fail($"the rule bound from configuration did not mask the CUIT\n{boundOutput}");
+if (!boundOutput.Contains("*********78-9")) return Fail($"CUIT not masked LastFour by the bound rule\n{boundOutput}");
+
+// And the shape check runs under AOT too: a matrix level given as a single value fails at startup
+// instead of leaving that level with no context fields.
+ServiceCollection badServices = new();
+badServices.AddSl4n(new ConfigurationBuilder()
+    .AddInMemoryCollection(new Dictionary<string, string?> { ["sl4n:loggingMatrix:error"] = "*" })
+    .Build().GetSection(Sl4nConfig.SectionName));
+await using (ServiceProvider badProvider = badServices.BuildServiceProvider())
+{
+    try
+    {
+        _ = badProvider.GetRequiredService<IOptions<Sl4nConfig>>().Value;
+        return Fail("a scalar loggingMatrix level was accepted under AOT");
+    }
+    catch (OptionsValidationException ex) when (ex.Message.Contains("sl4n:loggingMatrix:error")) { }
+}
+
 Console.WriteLine("AOT smoke OK — masked console output verified:");
 Console.WriteLine(output.Trim());
 Console.WriteLine("AOT smoke OK — keyed audit sink received the unmasked truth:");
 Console.WriteLine($"  Email={audit["Email"]}  Password={audit["Password"]}");
+Console.WriteLine("AOT smoke OK — AddSl4n(IConfiguration) bound every member kind of Sl4nConfig, and its rule masked:");
+Console.WriteLine(boundOutput.Trim());
 return 0;
 
 /// <summary>In-memory stand-in for an audit ledger. Deliberately NOT writing to the console:

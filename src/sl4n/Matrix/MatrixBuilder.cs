@@ -5,7 +5,7 @@ namespace Sl4n;
 /// <summary>
 /// Typed builder for a <see cref="LoggingMatrix"/> configuration. Keying levels off
 /// <see cref="LogLevel"/> rather than raw strings catches "not-a-level" typos at compile time,
-/// and it is AOT-safe (no configuration binding). The produced dictionary is assigned to
+/// where a level name in configuration is only a string. The produced dictionary is assigned to
 /// <see cref="Sl4nConfig.LoggingMatrix"/>.
 /// </summary>
 /// <example>

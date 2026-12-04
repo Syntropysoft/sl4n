@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,22 +12,29 @@ namespace Sl4n;
 public static class Sl4nServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers sl4n, binding <see cref="Sl4nConfig"/> from configuration. Binding uses reflection,
-    /// so this overload is NOT Native AOT compatible — use the <see cref="Action{T}"/> one there.
+    /// Registers sl4n, binding <see cref="Sl4nConfig"/> from configuration — usually
+    /// <c>builder.Configuration.GetSection("sl4n")</c>. Native AOT safe: the binding is source
+    /// generated, not reflection. The delegates (<see cref="Sl4nConfig.OnLogFailure"/>,
+    /// <see cref="MaskingConfig.OnMaskingError"/>) cannot come from configuration; set them with
+    /// <c>services.Configure&lt;Sl4nConfig&gt;(…)</c>.
+    /// <para>A configuration that would not bind as written fails when the options are first read,
+    /// at host start: a value that does not convert — inside a masking rule or a retention policy
+    /// too — throws <see cref="InvalidOperationException"/>, and a <c>loggingMatrix</c> level that is
+    /// not a non-empty array throws <see cref="OptionsValidationException"/>.</para>
     /// </summary>
-    [RequiresUnreferencedCode("Configuration binding uses reflection. Use the Action<Sl4nConfig> overload for AOT compatibility.")]
-    [RequiresDynamicCode("Configuration binding may require dynamic code generation. Use the Action<Sl4nConfig> overload for AOT compatibility.")]
     public static IServiceCollection AddSl4n(
         this IServiceCollection services,
         IConfiguration configuration)
     {
         services.Configure<Sl4nConfig>(configuration);
+        services.AddSingleton<IValidateOptions<Sl4nConfig>>(new Sl4nConfigurationValidator(configuration));
         return services.AddSl4nCore();
     }
 
     /// <summary>
-    /// Registers sl4n with configuration built in code. This is the AOT-safe overload: no binding,
-    /// no reflection.
+    /// Registers sl4n with configuration built in code — the way to set the delegates, and the
+    /// overload for a matrix built with <see cref="MatrixBuilder"/>. Native AOT safe, as the
+    /// <see cref="IConfiguration"/> one is.
     /// </summary>
     public static IServiceCollection AddSl4n(
         this IServiceCollection services,

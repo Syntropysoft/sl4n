@@ -6,6 +6,40 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+Next version: **minor (1.4.0)**. Nothing public is removed or changes signature: an overload
+becomes usable under Native AOT (attributes removed), and `sl4n` gains a dependency floor
+(`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). The one behavior change only reaches a
+configuration that was already wrong and was being ignored or misread — see *Migrating*, as in
+1.3.0.
+
+### Changed
+
+- **`AddSl4n(IConfiguration)` is Native AOT safe.** `Sl4nConfig` is bound by the configuration
+  binding source generator (`EnableConfigurationBindingGenerator`), so the overload no longer
+  carries `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and a project with trim warnings as
+  errors builds with it (it failed with IL2026/IL3050 — reported by stockflow against 1.1.0). A
+  well-formed configuration binds as before: nested dictionaries, the `AutoGenerate` set, the rules
+  with their strategy, the matrix arrays, the retention policies (`AddSl4nConfigurationBindingTests`,
+  written against the reflection binder first; and bound, published and executed in the AOT smoke).
+  A malformed one is where the two binders differ — the next two entries. `sl4n`
+  now depends on `Microsoft.Extensions.Configuration.Binder` 8.0.2 directly: the generator in 8.0.0
+  emits a `SYSLIB1100` per reflection type reachable from the `OnLogFailure`/`OnMaskingError`
+  delegates.
+- **A value that does not convert inside a rule or a retention policy fails at startup.** Up to
+  1.3.0 the reflection binder dropped that element with no error — a custom masking rule with a
+  misspelled `strategy` simply did not exist, and its field went to the default rules or out in
+  clear; a policy with `"years": "seven"` vanished and `BeginRetentionScope` failed later, on a log
+  call. Now reading the options throws `InvalidOperationException` naming the key, at host start —
+  where an invalid scalar (`"regexTimeoutMs": "abc"`) already failed.
+- **A `loggingMatrix` level that is not a non-empty array fails at startup.** `"error": "*"`,
+  `"error": []`, or `sl4n__loggingMatrix__error=*` in the environment: the generated binder makes
+  that level an empty list — no context field on any line at that level, silently — where the
+  reflection binder skipped the key and the level fell back to `default`. Neither is what was
+  written, so reading the options now throws `OptionsValidationException` naming the key
+  (`sl4n:loggingMatrix:error must be an array of field names, e.g. ["*"]`). The same happens when a
+  single value is laid over an array (an environment variable over `appsettings.json`), which the
+  binder ignored. Only configuration is checked: an empty level set in code is still accepted.
+
 ### Changed — internal
 
 - **CI fails on a High or Critical package advisory.** A new step in `ci.yml` runs
@@ -37,6 +71,15 @@ All notable changes to **sl4n** are documented here. This project adheres to
   red, not only green. Until now the bump was decided by reading the diff. The baseline moves by
   hand to each version once it is on nuget.org; a deliberate break is recorded in
   `CompatibilitySuppressions.xml` along with the major bump.
+
+### Migrating
+
+- If the host now fails at start with `Failed to convert configuration value at 'sl4n:…'`, that
+  entry of your configuration was being ignored: fix the value the message names.
+- If it fails with `sl4n:loggingMatrix:<level> must be an array of field names`, write that level
+  as an array: `"error": ["*"]`, or `sl4n__loggingMatrix__error__0=*` in the environment.
+- With `IOptionsMonitor<Sl4nConfig>` and a configuration that reloads, a bad value now makes the
+  reload throw where the bad entry used to be dropped; it already did for a bad scalar.
 
 ## [1.3.0] — 2026-12-04
 

@@ -19,10 +19,14 @@ dotnet add package sl4n
 ```csharp
 using Sl4n;
 
-// AOT-safe: configuration built in code, no binding, no reflection.
+// Configuration built in code.
 services.AddSl4n(cfg => cfg.Masking.EnableDefaultRules = true);
 
-// Or bind from appsettings — NOT AOT-safe (binding uses reflection).
+// Or bound from appsettings. Also AOT-safe: the binding is source-generated (up to 1.3.0 it
+// carried [RequiresUnreferencedCode]). OnLogFailure / OnMaskingError cannot come from config.
+// A value that does not convert — inside a rule or a policy too — throws InvalidOperationException
+// when the options are first read, at host start; a loggingMatrix level that is not an array
+// ("error": "*", "error": []) throws OptionsValidationException. Levels are arrays: ["*"].
 services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
 ```
 
@@ -304,8 +308,8 @@ log.LogInformation($"charged {email}");     // interpolated by C#, sl4n never se
 // ✅ pass it as a keyed field
 log.LogInformation("charged {Email}", email);
 
-// ❌ AddSl4n(IConfiguration) in a NativeAOT app — binding uses reflection.
-// ✅ AddSl4n(cfg => { … })
+// ❌ Setting OnLogFailure / OnMaskingError in appsettings — delegates are not bindable.
+// ✅ services.Configure<Sl4nConfig>(c => c.OnLogFailure = …) after AddSl4n(configuration)
 
 // ❌ Expecting an "audit" level that bypasses thresholds. MEL levels only.
 ```

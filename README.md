@@ -540,19 +540,24 @@ sl4n is `IsAotCompatible=true`. Every code path is reflection-free:
 
 - `[GeneratedRegex]` — compile-time regex for the default rules
 - `Utf8JsonWriter` / `JsonDocument` — no `JsonSerializer` reflection
-- `Action<T>` configuration overload — no `IConfiguration` binding reflection
+- Source-generated configuration binding — `AddSl4n(IConfiguration)` binds `Sl4nConfig` with no
+  reflection (up to 1.3.0 it carried `[RequiresUnreferencedCode]`)
 
 ```csharp
-// AOT-safe — the Action<Sl4nConfig> overload
+// Both overloads are AOT-safe
+services.AddSl4n(configuration.GetSection("sl4n"));
 services.AddSl4n(cfg =>
 {
     cfg.Masking.EnableDefaultRules = true;
     cfg.Context.Source = "frontend";
 });
-
-// Reflection-based (annotated [RequiresUnreferencedCode]) — fine for non-AOT apps
-services.AddSl4n(configuration.GetSection("sl4n"));
 ```
+
+`OnLogFailure` and `OnMaskingError` are delegates and cannot come from configuration: set them with
+`services.Configure<Sl4nConfig>(…)`. A configuration that would not bind as written fails at host
+start: a value that does not convert — including one inside a masking rule or a retention policy —
+with `InvalidOperationException`, and a `loggingMatrix` level that is not an array (`"error": "*"`)
+with `OptionsValidationException`. Write levels as arrays: `"error": ["*"]`.
 
 ---
 
