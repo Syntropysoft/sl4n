@@ -53,8 +53,9 @@ public sealed class MaskingEngine
     /// <param name="config">The masking section.</param>
     /// <param name="onMaskingError">Overrides <see cref="MaskingConfig.OnMaskingError"/> when supplied.</param>
     /// <exception cref="Sl4nConfigurationException">A rule's strategy is not a member of
-    /// <see cref="MaskingStrategy"/> — <c>"strategy": "99"</c> or <c>"Redact, LastFour"</c> bind as
-    /// one. Raised where the services are built, at host start, never from the logging path.</exception>
+    /// <see cref="MaskingStrategy"/> — a cast in code. From <c>AddSl4n(IConfiguration)</c> such a
+    /// value is rejected earlier, on the text as written. Raised where the services are built, at
+    /// host start, never from the logging path.</exception>
     public static MaskingEngine Create(MaskingConfig config, Action<Exception, string>? onMaskingError = null)
     {
         List<MaskingRule> rules = new();
