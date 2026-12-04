@@ -346,7 +346,7 @@ listed here so they live in the roadmap like everything else:
       skipped for it. Open question first: whether such a state can be told apart reliably; if it
       cannot, the copy stays — it is what keeps the worker alive.
 
-- [ ] **Two High advisories in the dev-only projects** (found at the 1.1.0 release pre-flight,
+- [x] **Two High advisories in the dev-only projects** (found at the 1.1.0 release pre-flight,
       2026-08-23). `dotnet list package --vulnerable --include-transitive`:
       `System.Text.Json 8.0.0` (High, GHSA-hh2w-p6rv-4g7w) pulled transitively into
       `sl4n.Benchmarks`, and `System.Net.Http 4.3.0` (High, GHSA-7jgj-8wvc-jh57) into `sl4n.Tests`.
@@ -356,6 +356,16 @@ listed here so they live in the roadmap like everything else:
       nothing in CI would have told us: there is no vulnerability check in any workflow. Two things
       to do: bump the transitive pins, and add `dotnet list package --vulnerable` to CI so the next
       one is caught by the pipeline rather than by someone running a pre-flight by hand.
+
+      **Done (2026-12-04, PR #17, unreleased).** There were more than two by then: the same command
+      reported six findings — `System.Text.Json` 8.0.0 with a second High (GHSA-8g4q-xg66-9fp4) in
+      both projects, and `System.Text.RegularExpressions` 4.3.0 (High, GHSA-cmhx-cq75-c4mj) in
+      `sl4n.Tests`, through xunit → `NETStandard.Library` 1.6.1. All pinned to fixed versions in the
+      two `.csproj` (`System.Text.Json` 8.0.6, `System.Net.Http` 4.3.4,
+      `System.Text.RegularExpressions` 4.3.1), with a comment naming the parent that brings each, so
+      the pin can go when the parent is bumped. `ci.yml` now has the check: High or Critical anywhere
+      in the solution fails `Build & Test` — seen red on the commit that added it, green after the
+      pins.
 
 - [ ] **PackageTags honesty (priority)** — `sl4n.csproj` lists `opentelemetry` in `PackageTags`
       but no OTel integration exists anywhere in the code. Honest-positioning rule: remove the tag,
