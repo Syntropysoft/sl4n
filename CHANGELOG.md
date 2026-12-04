@@ -8,7 +8,7 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [1.3.0] — 2026-12-04
 
-Reported by stockflow against 1.2.0 (`PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one
+Reported by stockflow against 1.2.0 (`pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one
 strategy and one option enter, no signature changes — **but more fields are masked, and credentials
 come out as `[REDACTED]` instead of asterisks.** If a test of yours asserts on the old output, see
 *Migrating* below.

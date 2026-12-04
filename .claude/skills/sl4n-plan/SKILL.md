@@ -13,6 +13,7 @@ Su salida la consume `/sl4n-dev`.
 - ✅ Feature, fix o refactor que toca más de un archivo, o cualquier cambio que roce la superficie
   pública, el pipeline del worker o el canal.
 - ✅ Un pedido de un consumidor (`PEDIDO-*.md` en la raíz): sus criterios son el contrato del plan.
+  Los que están en `pedidos/` ya se cumplieron: sirven de antecedente, no de ficha.
 - ❌ NO para un cambio de una línea evidente → directo a `/sl4n-dev`.
 - ❌ NO ejecuta nada: no abre rama, no corre tests, no toca el roadmap.
 

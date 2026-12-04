@@ -35,7 +35,9 @@ argument-hint: "[ficha | plan | tarea]"
    benchmark del repo (`benchmarks/sl4n.Benchmarks`) contra la línea base del README, en Release.
 6. **Tests viejos:** ninguno puede quedar en verde mintiendo sobre el comportamiento nuevo.
 7. **Estado:** `CHANGELOG.md` bajo `## [Unreleased]`, el ítem de `PARITY-ROADMAP.md` marcado con lo
-   que se hizo **en vez** de lo propuesto si difirió.
+   que se hizo **en vez** de lo propuesto si difirió. Un `PEDIDO-*.md` cumplido se mueve de la raíz a
+   `pedidos/`, con sus criterios tildados, un bloque «Estado: hecho en la X.Y.Z» arriba y, en cada
+   criterio resuelto distinto, el porqué; lo que no se hizo queda como ítem del roadmap.
 8. Commit con test + fix juntos, en verde. Cierre: `/sl4n-learn`.
 
 ## Invariantes del repo (❌ NEVER / ✅ ALWAYS)

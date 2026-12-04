@@ -1,5 +1,12 @@
 # Pedido de stockflow: el enmascarado por defecto, el orden de las reglas, el largo de `FullMask` y el id que llega
 
+> **Estado: hecho en la 1.3.0** (2026-12-04, PR #14 `fix/masking-parity-and-inbound-cap`). Los tests están en
+> `MaskingParityTests`, `MaskingEngineTests` y `Sl4nContextTests`. Dos puntos se resolvieron distinto de lo
+> propuesto, y cada uno lo dice abajo, en su criterio: el 2 (sin reglas propias la salida sí cambia) y el 3
+> (`FullMask` no cambia; entra `Redact`). De «Además, más chicos», `AddSl4n(IConfiguration)` con AOT y la idea de
+> saltear la copia del estado quedaron como ítems abiertos en `PARITY-ROADMAP.md`. Falta la verificación que hace
+> stockflow de su lado (última sección).
+
 - **Quién lo pide:** stockflow (`Syntropysoft/stockflow`), ficha 029, 2026-12-04.
 - **Versión revisada:** `sl4n` y `sl4n.AspNetCore` 1.2.0 (el código del tag `v1.2.0`). Los números medidos son de la
   1.1.0; el código de esas partes no cambió en la 1.2.0.
@@ -38,10 +45,10 @@ email se enmascara «automáticamente», y quien lee eso supone lo mismo para lo
 
 ### Criterios
 
-- [ ] Con la configuración por defecto, `RefreshToken`, `refresh_token`, `AccessToken`, `access_token` y
+- [x] Con la configuración por defecto, `RefreshToken`, `refresh_token`, `AccessToken`, `access_token` y
       `ClientSecret` salen enmascarados (test).
-- [ ] `Codigo`, `Sku` y `Cliente` siguen en claro (test: el cambio no tapa todo).
-- [ ] El README dice qué tapan las reglas por defecto, con un ejemplo de nombre compuesto.
+- [x] `Codigo`, `Sku` y `Cliente` siguen en claro (test: el cambio no tapa todo).
+- [x] El README dice qué tapan las reglas por defecto, con un ejemplo de nombre compuesto.
 
 ## 2. Las reglas propias no pueden ganarles a las de sl4n
 
@@ -63,10 +70,12 @@ listas.
 
 ### Criterios
 
-- [ ] Con las reglas por defecto prendidas y una propia `(?i)phone` en `FullMask`, `Phone = "1155554444"` sale
+- [x] Con las reglas por defecto prendidas y una propia `(?i)phone` en `FullMask`, `Phone = "1155554444"` sale
       `**********` (test).
-- [ ] Sin reglas propias, el resultado es igual que hoy (test).
-- [ ] `llms.txt` y README dicen el orden.
+- [x] Sin reglas propias, el resultado es igual que hoy (test). — **Distinto:** no es igual, a propósito. El punto 1
+      cambió las reglas por defecto (tapan más campos, las credenciales salen `[REDACTED]`); el orden en sí no cambia
+      nada sin reglas propias. Ver «Migrating» de la 1.3.0 en el CHANGELOG.
+- [x] `llms.txt` y README dicen el orden.
 
 ## 3. `FullMask` deja ver el largo
 
@@ -83,7 +92,10 @@ de qué tipo es (un JWT, un token opaco de un proveedor, un DNI contra un pasapo
 
 ### Criterios
 
-- [ ] Dos valores de largo distinto bajo una regla `FullMask` salen iguales (test).
+- [x] Dos valores de largo distinto bajo una regla `FullMask` salen iguales (test). — **Distinto:** se tomó la segunda
+      opción. `FullMask` sigue con un `*` por carácter (`FullMask_OnACustomRule_StillMasksOneAsteriskPerCharacter`), y
+      entra `MaskingStrategy.Redact`, que escribe `[REDACTED]` sea cual sea el largo
+      (`RedactStrategy_OnACustomRule_HidesTheLength`). Las reglas de credenciales por defecto usan `Redact`.
 
 ## 4. El id de correlación que llega no tiene tope de largo
 
@@ -104,9 +116,9 @@ Stockflow no usa `Inbound`: la API genera su id y descarta el que llega.
 
 ### Criterios
 
-- [ ] Un `X-Correlation-Id` de 8.000 caracteres no aparece en ninguna línea; con `AutoGenerate` se usa uno generado
+- [x] Un `X-Correlation-Id` de 8.000 caracteres no aparece en ninguna línea; con `AutoGenerate` se usa uno generado
       (test).
-- [ ] Uno de 36 caracteres (un UUID) se toma como hasta ahora (test).
+- [x] Uno de 36 caracteres (un UUID) se toma como hasta ahora (test).
 
 ## Además, más chicos
 

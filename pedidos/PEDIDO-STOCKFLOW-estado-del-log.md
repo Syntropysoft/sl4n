@@ -1,5 +1,10 @@
 # Pedido de stockflow: copiar el estado del log en el hilo que loguea
 
+> **Estado: hecho en la 1.2.0** (2026-12-04, PR #11 `fix/copy-state-on-logging-thread`). Cada criterio de abajo
+> tiene su test: `RequestFinishedLogTests` (un `TestServer` real) y `StateLifetimeTests`. El canal cuenta lo que
+> descarta en `Sl4nStatsSnapshot.ChannelDrops`, y lo que falla al armarse en `FailedEntries`. El costo de la copia
+> está medido en el CHANGELOG de la 1.2.0. Falta la verificación que hace stockflow de su lado (última sección).
+
 - **Quién lo pide:** stockflow (`Syntropysoft/stockflow`), fichas 029 y 043, 2026-12-04.
 - **Versión afectada:** `sl4n` y `sl4n.AspNetCore` 1.1.0.
 - **Qué espera stockflow:** una versión nueva que cumpla los criterios de abajo. Hasta entonces, la API de stockflow no
@@ -60,15 +65,15 @@ cualquier log con un estado así (de ASP.NET o de quien sea) lo dispara.
 
 ## Lo que tiene que cumplir la versión nueva
 
-- [ ] **Test en rojo primero:** un estado que tira o cambia si se recorre después de loguear. Uno propio alcanza; si se
+- [x] **Test en rojo primero:** un estado que tira o cambia si se recorre después de loguear. Uno propio alcanza; si se
       puede, también uno con un `HttpContext` de ASP.NET reciclado.
-- [ ] **El worker sigue vivo:** con ese estado, escribe las líneas siguientes.
-- [ ] **Ninguna entrada mata al worker:** una que tira se descarta y se cuenta en `Sl4nStats`.
-- [ ] **El canal cuenta lo que descarta por el tope:** hoy no lo cuenta (el «known gap» del `llms.txt`). En stockflow,
+- [x] **El worker sigue vivo:** con ese estado, escribe las líneas siguientes.
+- [x] **Ninguna entrada mata al worker:** una que tira se descarta y se cuenta en `Sl4nStats`.
+- [x] **El canal cuenta lo que descarta por el tope:** hoy no lo cuenta (el «known gap» del `llms.txt`). En stockflow,
       20.000 líneas seguidas salieron 5.141 y `DroppedEntries` quedó en 0.
-- [ ] **El costo de la copia, medido** en el benchmark del repo: bytes y ns por línea, contra los 494 B y 490 ns de la
+- [x] **El costo de la copia, medido** en el benchmark del repo: bytes y ns por línea, contra los 494 B y 490 ns de la
       1.1.0 que dice el README.
-- [ ] `llms.txt`, README y CHANGELOG al día; publicación AOT sin advertencias de recorte.
+- [x] `llms.txt`, README y CHANGELOG al día; publicación AOT sin advertencias de recorte.
 
 ## Cómo lo verifica stockflow después
 
