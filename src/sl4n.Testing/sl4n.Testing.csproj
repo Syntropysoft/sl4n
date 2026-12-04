@@ -24,6 +24,14 @@
     <RepositoryUrl>https://github.com/Syntropysoft/sl4n</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
 
+    <!-- Package validation: `dotnet pack` compares the public API against the last published
+         package and fails on a breaking change (CP0001 type removed, CP0002 member removed, …).
+         Additions pass. Move the baseline to each version once it is on nuget.org; a deliberate
+         break goes in CompatibilitySuppressions.xml (pack with -p:ApiCompatGenerateSuppressionFile=true)
+         together with the major bump. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.3.0</PackageValidationBaselineVersion>
+
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>

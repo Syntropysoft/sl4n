@@ -30,6 +30,38 @@ configuration that was already wrong and was being ignored — see *Migrating*, 
   call. Now reading the options throws `InvalidOperationException` naming the key, at host start —
   where an invalid scalar (`"regexTimeoutMs": "abc"`) already failed.
 
+### Changed — internal
+
+- **CI fails on a High or Critical package advisory.** A new step in `ci.yml` runs
+  `dotnet list package --vulnerable --include-transitive` over the whole solution — the published
+  packages, the tests and the benchmarks — and fails on any High or Critical, transitive included.
+  The command exits 0 whatever it finds, so the verdict comes from its JSON; a report with
+  `problems` (a source it could not reach) fails too, since it proves nothing. Seen red on its own
+  commit in PR #17 before the bump below.
+- **The dev projects no longer pull vulnerable packages.** Pinned in `sl4n.Tests`:
+  `System.Text.Json` 8.0.0 → 8.0.6 (GHSA-hh2w-p6rv-4g7w, GHSA-8g4q-xg66-9fp4), `System.Net.Http`
+  4.3.0 → 4.3.4 (GHSA-7jgj-8wvc-jh57) and `System.Text.RegularExpressions` 4.3.0 → 4.3.1
+  (GHSA-cmhx-cq75-c4mj); in `sl4n.Benchmarks`, `System.Text.Json` → 8.0.6. All High, all
+  transitive. The three published packages had none and are unchanged.
+- **CI installs the packed `.nupkg` and runs it under Native AOT.** A new job, `package-smoke`
+  (`scripts/package-smoke.sh`), packs `sl4n`, `sl4n.AspNetCore` and `sl4n.Testing` into a local
+  feed, installs them into `samples/sl4n.PackageTest` — no `ProjectReference`, `sl4n*` mapped to
+  that feed only, restored into an isolated packages folder — publishes it with `PublishAot` and
+  executes it: one HTTP request through Kestrel and `UseSl4n()`, the correlation id in and back out,
+  PII masked in what `SpyTransport` captured, and the three assemblies at the packed version. Until
+  now the AOT smoke ran `src/` by `ProjectReference`, and nothing installed what NuGet gets.
+  `samples/sl4n.PackageTest` was pinned to 1.0.0 and run by nothing; it is now that consumer.
+- **A breaking change to the public API fails the pack.** `sl4n`, `sl4n.AspNetCore` and
+  `sl4n.Testing` enable package validation against 1.3.0 (`EnablePackageValidation`,
+  `PackageValidationBaselineVersion`): `dotnet pack` compares the new package with the published
+  one and fails on a removed type or member, a changed signature and the like (the `CP`
+  diagnostics of API Compat). CI packs the three on every PR, and
+  `scripts/package-validation-canary.sh` plants a known break — `MaskingPatterns.CredentialField()`
+  made internal, in a temp copy — and requires the pack to fail with `CP0002`, so the check is seen
+  red, not only green. Until now the bump was decided by reading the diff. The baseline moves by
+  hand to each version once it is on nuget.org; a deliberate break is recorded in
+  `CompatibilitySuppressions.xml` along with the major bump.
+
 ### Migrating
 
 - If the host now fails at start with `Failed to convert configuration value at 'sl4n:…'`, that

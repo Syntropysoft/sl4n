@@ -1,16 +1,39 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- Package smoke: a consumer that knows nothing of src/. It installs the three PACKED packages
+       from a local feed (nuget.config: sl4n* can only come from there) into an isolated packages
+       folder, so neither a ProjectReference nor a copy of the same version cached from nuget.org
+       can stand in for what is about to be published. Published with PublishAot and EXECUTED by
+       scripts/package-smoke.sh — the CI job package-smoke. Not in sl4n.slnx on purpose: it
+       restores only after the packages exist. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+    <!-- A consumer that takes AOT seriously: a trim or AOT warning from the packages fails here. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesPath>$(MSBuildProjectDirectory)/obj/smoke-packages</RestorePackagesPath>
   </PropertyGroup>
 
+  <Target Name="RequireSl4nVersion" BeforeTargets="CollectPackageReferences">
+    <Error Condition="'$(Sl4nVersion)' == ''"
+           Text="Sl4nVersion is not set. Run scripts/package-smoke.sh, which packs src/ and passes the version it packed." />
+  </Target>
+
   <ItemGroup>
-    <PackageReference Include="sl4n" Version="1.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.0" />
+    <!-- Exact versions: a floating range could resolve something other than what was just packed. -->
+    <PackageReference Include="sl4n" Version="[$(Sl4nVersion)]" />
+    <PackageReference Include="sl4n.AspNetCore" Version="[$(Sl4nVersion)]" />
+    <PackageReference Include="sl4n.Testing" Version="[$(Sl4nVersion)]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
 </Project>

@@ -39,8 +39,9 @@ Su salida la consume `/sl4n-dev`.
    - `breaking` — cambia o quita algo público, incluido el constructor o el `Deconstruct` de un
      `record` posicional. Major + nota de migración.
    - `fix` — corrige comportamiento. Patch, salvo que el fix mismo sea breaking.
-   El bump sale de la superficie pública y de lo que se emite, no del tamaño del diff. Nada lo
-   verifica por gate (chasis §5.1): se decide leyendo los tipos públicos tocados.
+   El bump sale de la superficie pública y de lo que se emite, no del tamaño del diff. El gate
+   (validación de paquete, chasis §5.1) solo atrapa lo que rompe contra la última versión
+   publicada; aditivo vs. interno, y lo emitido, se deciden leyendo los tipos públicos tocados.
 3. **Fronteras abiertas** (chasis §0): listar cada decisión que es un principio y no una técnica
    — qué se cuenta y dónde, qué promete el contrato, qué se descarta. Esas se le preguntan al
    usuario ANTES de entregar el plan como cerrado.

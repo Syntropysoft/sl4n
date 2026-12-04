@@ -326,11 +326,36 @@ listed here so they live in the roadmap like everything else:
       Not done, on purpose: skipping the 1.2.0 state copy for states known not to read live data —
       no reliable way to tell such a state apart, so the copy stays.
 
+- [x] **The packed `.nupkg` is installed and run under Native AOT** (gap named in the chasis
+      §5.1, 2026-12-04). The AOT smoke ran `src/` by `ProjectReference`, and
+      `samples/sl4n.PackageTest` was pinned to 1.0.0 with no gate running it — so a package missing
+      a dependency, a framework reference or a file could ship green. **Done (unreleased):**
+      `scripts/package-smoke.sh`, CI job `package-smoke`. It packs the three, installs them into
+      `samples/sl4n.PackageTest` from a local feed (source mapping: `sl4n*` from there only;
+      isolated packages folder; the script checks `.nupkg.metadata` says so), publishes with
+      `PublishAot` and executes. Verified by hand that it goes red when the mapping lets nuget.org
+      serve 1.3.0 (NuGet took nuget.org's copy) and when the binary expects another version.
+      Not covered: `publish.yml` packs again on the tag instead of reusing what was smoked.
+
+- [x] **A breaking change to the public API is caught by a gate** (gap named in the chasis §5.1,
+      2026-12-04: no API snapshot, no package validation — the bump was decided by reading).
+      **Done (unreleased):** package validation in the three `src/*.csproj` against 1.3.0; CI packs
+      them on every PR, so a break against the baseline fails `Build & Test`. Shown red by
+      `scripts/package-validation-canary.sh` (CI step; plants `MaskingPatterns.CredentialField()`
+      → internal in a temp copy, requires `CP0002`) and, by hand, with the same break in the tree
+      (`dotnet pack src/sl4n` → `CP0002`, exit 1) and with validation switched off (the canary goes
+      red: "let a breaking change through"). What it does not see: additive vs. internal (minor vs.
+      patch) and changes in what is emitted — still decided by reading. The canary only plants in
+      `sl4n`; the other two carry the same property and are packed by the same step. The baseline
+      (`PackageValidationBaselineVersion`) is moved by hand after each release.
+
 - [ ] **Bug — a masking strategy outside the enum leaves the value in clear** (found 2026-12-04
       while validating the config binder). `MaskingRule.Apply` ends in `_ => value`, and both
       binders accept a number for the enum: `{ "pattern": "^password$", "strategy": "99" }` binds as
       `(MaskingStrategy)99`, and `MaskingEngine.Create` with that rule turns `password=hunter2` into
-      `password=hunter2` (by hand, no test yet). Since 1.3.0 custom rules run before the defaults, so
+      `password=hunter2` (by hand, no test yet). A flags-style value binds out of the enum too:
+      `"strategy": "Redact, LastFour"` → `(MaskingStrategy)6`, with both binders (found by the
+      review of PR #20). Since 1.3.0 custom rules run before the defaults, so
       such a rule also overrides the default `[REDACTED]`. Also reachable from code with a cast.
       Likely fix, in line with `Custom` from config already falling back to `FullMask`: treat an
       undefined strategy as `FullMask` (or reject it at `Create`) — the test in red first.
@@ -373,7 +398,7 @@ listed here so they live in the roadmap like everything else:
       skipped for it. Open question first: whether such a state can be told apart reliably; if it
       cannot, the copy stays — it is what keeps the worker alive.
 
-- [ ] **Two High advisories in the dev-only projects** (found at the 1.1.0 release pre-flight,
+- [x] **Two High advisories in the dev-only projects** (found at the 1.1.0 release pre-flight,
       2026-08-23). `dotnet list package --vulnerable --include-transitive`:
       `System.Text.Json 8.0.0` (High, GHSA-hh2w-p6rv-4g7w) pulled transitively into
       `sl4n.Benchmarks`, and `System.Net.Http 4.3.0` (High, GHSA-7jgj-8wvc-jh57) into `sl4n.Tests`.
@@ -383,6 +408,16 @@ listed here so they live in the roadmap like everything else:
       nothing in CI would have told us: there is no vulnerability check in any workflow. Two things
       to do: bump the transitive pins, and add `dotnet list package --vulnerable` to CI so the next
       one is caught by the pipeline rather than by someone running a pre-flight by hand.
+
+      **Done (2026-12-04, PR #17, unreleased).** There were more than two by then: the same command
+      reported six findings — `System.Text.Json` 8.0.0 with a second High (GHSA-8g4q-xg66-9fp4) in
+      both projects, and `System.Text.RegularExpressions` 4.3.0 (High, GHSA-cmhx-cq75-c4mj) in
+      `sl4n.Tests`, through xunit → `NETStandard.Library` 1.6.1. All pinned to fixed versions in the
+      two `.csproj` (`System.Text.Json` 8.0.6, `System.Net.Http` 4.3.4,
+      `System.Text.RegularExpressions` 4.3.1), with a comment naming the parent that brings each, so
+      the pin can go when the parent is bumped. `ci.yml` now has the check: High or Critical anywhere
+      in the solution fails `Build & Test` — seen red on the commit that added it, green after the
+      pins.
 
 - [ ] **PackageTags honesty (priority)** — `sl4n.csproj` lists `opentelemetry` in `PackageTags`
       but no OTel integration exists anywhere in the code. Honest-positioning rule: remove the tag,
