@@ -39,13 +39,13 @@ public sealed class MessageMaskingTests
     }
 
     // Builds the event exactly as Sl4nLogger does: message pre-formatted with RAW values
-    // (MEL's formatter) + the structured state carrying {OriginalFormat}.
+    // (MEL's formatter) + a copy of the structured state carrying {OriginalFormat}.
     private static RawLogEvent MelEvent(string formatted, string template, params (string Key, object? Value)[] state)
     {
         List<KeyValuePair<string, object?>> s =
             state.Select(f => KeyValuePair.Create(f.Key, f.Value)).ToList();
         s.Add(KeyValuePair.Create("{OriginalFormat}", (object?)template));
-        return new RawLogEvent(LogLevel.Information, "Test", formatted, s, null, null);
+        return new RawLogEvent(LogLevel.Information, "Test", formatted, s.ToArray(), null, null);
     }
 
     [Fact]
