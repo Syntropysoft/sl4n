@@ -59,6 +59,20 @@ jobs:
       - name: Test
         run: dotnet test tests/sl4n.Tests/sl4n.Tests.csproj --no-build --configuration Release --verbosity normal
 
+      # The three src/*.csproj have EnablePackageValidation: packing compares the public API with
+      # PackageValidationBaselineVersion (the last version on nuget.org) and fails on a breaking
+      # change — CP0001 type removed, CP0002 member removed or made internal, and so on.
+      - name: Pack (public API validated against the baseline)
+        run: |
+          for p in sl4n sl4n.AspNetCore sl4n.Testing; do
+            dotnet pack "src/$p/$p.csproj" --no-build --configuration Release --output "$RUNNER_TEMP/nupkgs"
+          done
+
+      # The step above is only ever green on a healthy tree. This one shows it can go red: a known
+      # break planted in a temp copy of src/sl4n must fail the pack with CP0002.
+      - name: Package validation canary (a planted break must fail)
+        run: scripts/package-validation-canary.sh
+
   # "NativeAOT-compatible" is executed, not claimed: publish a real consumer app with
   # PublishAot and RUN the binary — it logs PII through the README quick-start idiom and
   # asserts the emitted JSON is masked (message included). Mirrors SyntropyLog's

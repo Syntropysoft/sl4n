@@ -35,7 +35,7 @@ Viene del kit v18 (`/stk-review` de stockflow, 2026-12): la sesión que implemen
 2. **Criterio por criterio:** el test o la línea que lo cumple. Un criterio sin un test que pueda
    dar rojo no está cumplido: está afirmado.
 3. **Contra las invariantes del chasis §4,** par por par. Primero lo que ningún gate mira (§5.1):
-   superficie pública y bump, `llms.txt`, README.
+   el bump (la validación de paquete solo ve lo que rompe), lo emitido, `llms.txt`, README.
 4. **Modos de falla** (chasis §3.2): por cada camino feliz, enumerar los suyos y marcar cuáles tienen
    test. Los que no, **sondearlos** con un programa o test de prueba en el scratchpad, fuera del
    repo, y anotar qué dio (`empírico`); lo no probado es `hipótesis`, y se dice.

@@ -337,6 +337,18 @@ listed here so they live in the roadmap like everything else:
       serve 1.3.0 (NuGet took nuget.org's copy) and when the binary expects another version.
       Not covered: `publish.yml` packs again on the tag instead of reusing what was smoked.
 
+- [x] **A breaking change to the public API is caught by a gate** (gap named in the chasis §5.1,
+      2026-12-04: no API snapshot, no package validation — the bump was decided by reading).
+      **Done (unreleased):** package validation in the three `src/*.csproj` against 1.3.0; CI packs
+      them on every PR, so a break against the baseline fails `Build & Test`. Shown red by
+      `scripts/package-validation-canary.sh` (CI step; plants `MaskingPatterns.CredentialField()`
+      → internal in a temp copy, requires `CP0002`) and, by hand, with the same break in the tree
+      (`dotnet pack src/sl4n` → `CP0002`, exit 1) and with validation switched off (the canary goes
+      red: "let a breaking change through"). What it does not see: additive vs. internal (minor vs.
+      patch) and changes in what is emitted — still decided by reading. The canary only plants in
+      `sl4n`; the other two carry the same property and are packed by the same step. The baseline
+      (`PackageValidationBaselineVersion`) is moved by hand after each release.
+
 - [ ] **Carry to SyntropyLog what 1.3.0 found** (family items, not sl4n's): custom masking rules
       evaluated before the defaults; a length cap on inbound context headers (`correlation.ts` only
       trims); and the camelCase twins its own comment promises but its patterns miss

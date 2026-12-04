@@ -123,16 +123,17 @@ decisión; uno sin escribir es un verde que miente.
 
 | Capa | Gate que la mira |
 | :--- | :--- |
-| `src/` y `tests/` | CI (`ci.yml`): build, tests y smoke AOT en linux-x64 · advisories High/Critical de NuGet en toda la solución, transitivos incluidos (`dotnet list package --vulnerable`) · `.githooks/pre-commit`: build y tests · `.githooks/pre-push`: build, tests y smoke AOT |
+| `src/` y `tests/` | CI (`ci.yml`): build, tests y smoke AOT en linux-x64 · pack con validación de paquete (`EnablePackageValidation`): un cambio que rompe la API contra `PackageValidationBaselineVersion` es rojo, y `scripts/package-validation-canary.sh` prueba que puede serlo · advisories High/Critical de NuGet en toda la solución, transitivos incluidos (`dotnet list package --vulnerable`) · `.githooks/pre-commit`: build y tests · `.githooks/pre-push`: build, tests y smoke AOT |
 | `benchmarks/` | se compila con la solución; el paso de advisories del CI lo cubre igual que a `src/`; `benchmarks.yml` corre en push a `main`, informativo, nada lo compara contra una línea base |
 | `.claude/`, `.githooks/` y `scripts/` | CI (job `chasis`): `node scripts/chasis-check.mjs`, `node scripts/contexto-check.mjs` y los specs de los dos y de las redes del `pre-commit` · `.githooks/pre-commit`: las redes del kit (`.githooks/chasis-pre-commit`, invocadas, no copiadas) · `.githooks/pre-push`: los dos checks sobre todo el árbol (`gate_chasis` en `.githooks/_gate.sh`) |
 | `README.md`, `llms.txt`, `CHANGELOG.md`, `PARITY-ROADMAP.md` | nada |
 | los `.nupkg` | CI (job `package-smoke`): `scripts/package-smoke.sh` los empaqueta, los instala desde un feed local en un consumidor limpio y ejecuta su binario AOT · `publish.yml` los empaqueta con el tag `v*` y los sube |
 
 - **Huecos (2026-12-04):** el smoke del paquete no corre en `publish.yml`: lo que sube el tag
-  es un pack aparte, verificado solo por el CI del commit que el tag marca · nada
-  detecta un cambio de la superficie pública (no hay snapshot de API ni validación de paquete): el
-  bump se decide leyendo · nada chequea que `llms.txt` y el README digan lo que el código hace ·
+  es un pack aparte, verificado solo por el CI del commit que el tag marca · la validación de
+  paquete ve solo lo que rompe contra la baseline: si un cambio es aditivo (minor) o interno
+  (patch) se decide leyendo, y la baseline se mueve a mano a cada versión publicada · nada
+  chequea que `llms.txt` y el README digan lo que el código hace ·
   `docs/` está en el `.gitignore` · `gate_chasis` (los checks del `pre-push`) es del repo y no tiene
   spec: si dejara de traducir el código 1 a bloqueo, nada lo diría.
 - **El hook se cablea por máquina:** `git config core.hooksPath .githooks` no viaja en el clon, y
