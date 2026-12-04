@@ -92,7 +92,7 @@ let through in clear — see *Migrating*, as in 1.3.0.
   as an array: `"error": ["*"]`, or `sl4n__loggingMatrix__error__0=*` in the environment.
 - If it fails with `Masking rule N (pattern '…') has strategy '…', which is not a MaskingStrategy`,
   that rule was letting its field through in clear: use one of `FullMask`, `Email`, `LastFour`,
-  `Custom`, `Redact` (names in any case, or their numbers 0–4).
+  `Custom`, `Redact`.
 - With `IOptionsMonitor<Sl4nConfig>` and a configuration that reloads, a bad value now makes the
   reload throw where the bad entry used to be dropped; it already did for a bad scalar.
 

@@ -65,7 +65,9 @@ public sealed class MaskingStrategyOutsideEnumTests
     [Fact]
     public void Every_defined_strategy_changes_the_value_so_none_can_fall_through_in_clear()
     {
-        // Guards the next member someone adds to the enum: it must get its own arm in Apply.
+        // Guards the next member someone adds to the enum: if it is left out of IsKnown the
+        // constructor rejects it here, and if Apply has no arm for it the default redacts. Either
+        // way its value cannot come out as it went in.
         foreach (MaskingStrategy strategy in Enum.GetValues<MaskingStrategy>())
         {
             MaskingRule rule = new(new Regex("^secret$"), strategy, value => "custom-masked");
@@ -74,5 +76,11 @@ public sealed class MaskingStrategyOutsideEnumTests
             Mask(engine, "secret", "hunter2@example.com").Should()
                 .NotBe("hunter2@example.com", $"strategy {strategy} must not emit the value as it came");
         }
+    }
+
+    [Fact]
+    public void The_names_the_error_offers_are_exactly_the_members_of_the_enum()
+    {
+        MaskingRule.KnownNames.Split(", ").Should().Equal(Enum.GetNames<MaskingStrategy>());
     }
 }

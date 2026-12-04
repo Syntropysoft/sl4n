@@ -268,7 +268,7 @@ shallow: a value that is itself a live object is still that object.
 
 | Type | Thrown when |
 |---|---|
-| `Sl4nConfigurationException` | a retention policy declares more than one unit. At service construction — startup, never the log path |
+| `Sl4nConfigurationException` | a retention policy declares more than one unit, or a masking rule's strategy is not a `MaskingStrategy`. At service construction — startup, never the log path |
 | `RetentionPolicyNotFoundException` | `Resolve`/`Until` with an unregistered name. Carries `PolicyName` and sorted `AvailablePolicies` |
 
 Nothing else in the library throws. A failure on the logging path is isolated, counted and hooked.
