@@ -53,6 +53,29 @@ jobs:
       - name: Execute the AOT binary
         run: ./out-aot/sl4n.AotSmoke
 
+  # The smoke above runs src/ through a ProjectReference. This one runs what gets PUBLISHED: packs
+  # the three packages into a local feed, installs them into samples/sl4n.PackageTest (sl4n* only
+  # from that feed, into an isolated packages folder, so a same-version copy cached from nuget.org
+  # cannot stand in), publishes it with PublishAot and RUNS it: one HTTP request through Kestrel
+  # and the sl4n.AspNetCore middleware, captured by sl4n.Testing's SpyTransport, masked.
+  package-smoke:
+    name: Package smoke (pack, install from a local feed, AOT publish + execute)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install AOT prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+
+      - name: Pack, install, publish with NativeAOT and execute (linux-x64)
+        run: scripts/package-smoke.sh linux-x64
+
   # The agent's tooling (.claude/, .githooks/, scripts/) is a layer no other gate reads: the hooks
   # are wired per machine and can be bypassed, so the only place it is checked for everyone is
   # here. The specs are the kit's own and run green in any repo (fixtures are throwaway git repos).

@@ -6,6 +6,17 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed — internal
+
+- **CI installs the packed `.nupkg` and runs it under Native AOT.** A new job, `package-smoke`
+  (`scripts/package-smoke.sh`), packs `sl4n`, `sl4n.AspNetCore` and `sl4n.Testing` into a local
+  feed, installs them into `samples/sl4n.PackageTest` — no `ProjectReference`, `sl4n*` mapped to
+  that feed only, restored into an isolated packages folder — publishes it with `PublishAot` and
+  executes it: one HTTP request through Kestrel and `UseSl4n()`, the correlation id in and back out,
+  PII masked in what `SpyTransport` captured, and the three assemblies at the packed version. Until
+  now the AOT smoke ran `src/` by `ProjectReference`, and nothing installed what NuGet gets.
+  `samples/sl4n.PackageTest` was pinned to 1.0.0 and run by nothing; it is now that consumer.
+
 ## [1.3.0] — 2026-12-04
 
 Reported by stockflow against 1.2.0 (`pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one

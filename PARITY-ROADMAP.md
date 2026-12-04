@@ -326,6 +326,17 @@ listed here so they live in the roadmap like everything else:
       Not done, on purpose: skipping the 1.2.0 state copy for states known not to read live data —
       no reliable way to tell such a state apart, so the copy stays.
 
+- [x] **The packed `.nupkg` is installed and run under Native AOT** (gap named in the chasis
+      §5.1, 2026-12-04). The AOT smoke ran `src/` by `ProjectReference`, and
+      `samples/sl4n.PackageTest` was pinned to 1.0.0 with no gate running it — so a package missing
+      a dependency, a framework reference or a file could ship green. **Done (unreleased):**
+      `scripts/package-smoke.sh`, CI job `package-smoke`. It packs the three, installs them into
+      `samples/sl4n.PackageTest` from a local feed (source mapping: `sl4n*` from there only;
+      isolated packages folder; the script checks `.nupkg.metadata` says so), publishes with
+      `PublishAot` and executes. Verified by hand that it goes red when the mapping lets nuget.org
+      serve 1.3.0 (NuGet took nuget.org's copy) and when the binary expects another version.
+      Not covered: `publish.yml` packs again on the tag instead of reusing what was smoked.
+
 - [ ] **Carry to SyntropyLog what 1.3.0 found** (family items, not sl4n's): custom masking rules
       evaluated before the defaults; a length cap on inbound context headers (`correlation.ts` only
       trims); and the camelCase twins its own comment promises but its patterns miss
