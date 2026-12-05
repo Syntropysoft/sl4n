@@ -61,6 +61,57 @@ public sealed class MaskingStrategyAsWrittenTests
             .And.Contain(MaskingRule.KnownNames);
     }
 
+    [Theory]
+    [InlineData("""[ "Redact" ]""")]            // ran FullMask: the value's length showed
+    [InlineData("""[ "FullMask", "Email" ]""")]
+    [InlineData("""{ "x": "Email" }""")]
+    public void A_strategy_written_as_an_array_or_an_object_stops_the_host_from_starting(string strategy)
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(
+                $$"""{ "sl4n": { "masking": { "rules": [ { "pattern": "^accountNote$", "strategy": {{strategy}} } ] } } }""")))
+            .Build();
+        using ServiceProvider provider = Build(configuration);
+
+        Action start = () => provider.GetServices<IHostedService>().ToList();
+
+        start.Should().Throw<OptionsValidationException>().WithMessage($"*{Path}*");
+    }
+
+    [Fact]
+    public void A_strategy_entry_set_by_an_environment_variable_over_a_name_stops_the_host()
+    {
+        // appsettings says Redact; sl4n__masking__rules__0__strategy__0=Email makes it a list.
+        // With children under the key the binder dropped the value, and the rule ran FullMask.
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(
+                """{ "sl4n": { "masking": { "rules": [ { "pattern": "^accountNote$", "strategy": "Redact" } ] } } }""")))
+            .AddInMemoryCollection(new Dictionary<string, string?> { [Path + ":0"] = "Email" })
+            .Build();
+        using ServiceProvider provider = Build(configuration);
+
+        Action start = () => provider.GetServices<IHostedService>().ToList();
+
+        start.Should().Throw<OptionsValidationException>().WithMessage($"*{Path}*");
+    }
+
+    [Fact]
+    public void The_check_finds_the_strategy_under_PascalCase_keys_as_dotnet_appsettings_write_them()
+    {
+        // "Masking", "Rules", "Strategy": how an appsettings.json is usually written in .NET. If the
+        // lookup became case-sensitive, every other test here would still pass.
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(
+                """{ "Sl4n": { "Masking": { "Rules": [ { "Pattern": "^accountNote$", "Strategy": "FullMask, Email" } ] } } }""")))
+            .Build();
+        using ServiceProvider provider = Build(configuration);
+
+        Action start = () => provider.GetServices<IHostedService>().ToList();
+
+        start.Should().Throw<OptionsValidationException>()
+            .WithMessage("*Sl4n:Masking:Rules:0:Strategy*'FullMask, Email'*");
+    }
+
     [Fact]
     public void A_number_set_by_an_environment_variable_over_a_name_in_appsettings_stops_the_host()
     {

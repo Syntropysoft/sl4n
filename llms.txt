@@ -28,8 +28,8 @@ services.AddSl4n(cfg => cfg.Masking.EnableDefaultRules = true);
 // when the options are first read, at host start; a loggingMatrix level that is not an array
 // ("error": "*", "error": []) throws OptionsValidationException. Levels are arrays: ["*"].
 // A masking rule's strategy is exactly one name, any case: FullMask, Email, LastFour, Custom,
-// Redact. A number ("4") or a comma list ("FullMask, Email") throws OptionsValidationException at
-// host start. In code, a cast outside the enum throws Sl4nConfigurationException (MaskingConfig)
+// Redact. A number ("4"), a comma list ("FullMask, Email") or an array throws
+// OptionsValidationException at host start. In code, a cast outside the enum throws Sl4nConfigurationException (MaskingConfig)
 // or ArgumentOutOfRangeException (new MaskingRule(…, (MaskingStrategy)99)).
 services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
 ```
