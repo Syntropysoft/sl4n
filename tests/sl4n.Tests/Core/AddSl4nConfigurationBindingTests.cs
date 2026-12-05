@@ -229,18 +229,15 @@ public sealed class AddSl4nConfigurationBindingTests
     }
 
     [Fact]
-    public void A_strategy_name_binds_in_any_case_and_by_its_number()
+    public void A_strategy_name_binds_in_any_case_but_not_by_its_number()
     {
-        Sl4nConfig config = Bind("""
-        { "sl4n": { "masking": { "rules": [
-            { "pattern": "y", "strategy": "redact" },
-            { "pattern": "z", "strategy": "2" }
-        ] } } }
-        """);
+        // Numbers used to bind ("2" → LastFour); since 2026-12-04 the strategy is exactly one
+        // name, as in the Node reference: MaskingStrategyAsWrittenTests.
+        Sl4nConfig config = Bind("""{ "sl4n": { "masking": { "rules": [ { "pattern": "y", "strategy": "redact" } ] } } }""");
+        config.Masking.Rules.Single().Strategy.Should().Be(MaskingStrategy.Redact);
 
-        config.Masking.Rules.Select(r => (r.Pattern, r.Strategy)).Should().Equal(
-            ("y", MaskingStrategy.Redact),
-            ("z", MaskingStrategy.LastFour));
+        Action byNumber = () => Bind("""{ "sl4n": { "masking": { "rules": [ { "pattern": "z", "strategy": "2" } ] } } }""");
+        byNumber.Should().Throw<OptionsValidationException>().WithMessage("*'2'*");
     }
 
     [Fact]
