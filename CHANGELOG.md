@@ -115,13 +115,18 @@ as the default rules' output did in 1.3.0.
   | `Email` | `john@example.com` | `j**n@example.com` | `j***@example.com` |
   | `Email` | `ab@x.com` | `**@x.com` | `a*@x.com` |
   | `Email` | `not-an-email` | `************` | `n***********` |
+  | `Email` | `a@x.com` | `*******` | `a@x.com` |
   | `LastFour` | `4111-1111-1111-1234` | `***************1234` | `****-****-****-1234` |
   | `LastFour` | `ABCD-1234-5678` | `**********5678` | `ABCD-****-5678` |
   | `LastFour` | `12` | `**` | `12` |
 
-  `LastFour` now shows more of some values: letters and separators, and a value with four digits
-  or fewer, as the rest of the family does. Where that is too much, give the rule `Redact`,
-  `FullMask` or a `spec` of your own.
+  Both now show more of some values, as the rest of the family does: `Email` an address whose
+  local part is one character (`a@x.com`, whole), `LastFour` letters and separators, and a value
+  with four digits or fewer. Where that is too much, give the rule `Redact`, `FullMask` or a
+  `spec` of your own.
+- **`new MaskingRule(regex, MaskingStrategy.Custom)` with no function** masks every character, as
+  SyntropyLog does. It used to return `[REDACTED]` through `OnMaskingError`
+  (a `NullReferenceException`); pass the function, or a `MaskSpec`.
 
 - If the host now fails at start with `Failed to convert configuration value at 'sl4n:…'`, that
   entry of your configuration was being ignored: fix the value the message names.

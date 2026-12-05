@@ -56,9 +56,10 @@ public sealed class MaskingRule
     /// <summary>Redacts <paramref name="value"/> according to this rule's strategy or spec.</summary>
     public string Apply(string value)
     {
-        if (_customMask is not null && _spec is null) return _customMask(value);
-        // No function and no spec (Custom built without one): fail-secure, as SyntropyLog does.
-        return _spec is null ? MaskingEngine.Redacted : MaskSpecs.Apply(value, _spec);
+        if (_spec is not null) return MaskSpecs.Apply(value, _spec);
+        // Custom: its function decides. Built without one, it masks every character — SyntropyLog's
+        // strategyToSpec falls to the same preset for Custom with no function.
+        return _customMask is not null ? _customMask(value) : MaskSpecs.Apply(value, MaskSpecs.FullMask);
     }
 
     /// <summary>

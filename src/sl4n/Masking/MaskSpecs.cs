@@ -24,7 +24,8 @@ internal static class MaskSpecs
         if (spec.Redact) return MaskingEngine.Redacted;
 
         string maskChar = spec.MaskChar ?? "*";
-        // From configuration a negative count stops the start; one built in code masks as zero.
+        // A negative count is read as zero: it masks more, never less. (Rejecting it at start
+        // from configuration is a pending PARITY-ROADMAP item.)
         int start = Math.Max(spec.UnmaskStart, 0);
         int end   = Math.Max(spec.UnmaskEnd, 0);
 

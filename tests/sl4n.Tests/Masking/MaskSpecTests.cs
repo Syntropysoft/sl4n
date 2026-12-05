@@ -84,12 +84,14 @@ public sealed class MaskSpecTests
     [Theory]
     [InlineData(MaskingStrategy.Email, "ab@x.com", "a*@x.com")]
     [InlineData(MaskingStrategy.Email, "not-an-email", "n***********")]
+    [InlineData(MaskingStrategy.Email, "a@x.com", "a@x.com")]
     [InlineData(MaskingStrategy.LastFour, "ABCD-1234-5678", "ABCD-****-5678")]
     [InlineData(MaskingStrategy.LastFour, "12", "12")]
     public void The_CHANGELOGs_migrating_table_is_what_comes_out(MaskingStrategy strategy, string value, string expected)
     {
-        // LastFour now shows letters, separators and a value with four digits or fewer, as the
-        // family does (decided 2026-12-04); the CHANGELOG's Migrating table says so, row by row.
+        // Email shows a one-character local part, and LastFour letters, separators and a value
+        // with four digits or fewer, as the family does (decided 2026-12-04); the CHANGELOG's
+        // Migrating table says so, row by row.
         new MaskingRule(new Regex("^k$"), strategy).Apply(value).Should().Be(expected);
     }
 
@@ -119,10 +121,25 @@ public sealed class MaskSpecTests
     }
 
     [Fact]
+    public void Digits_are_masked_only_before_KeepAfter_and_the_tail_is_kept_as_it_is()
+    {
+        MaskSpecs.Apply("ab12@34", new MaskSpec { Scope = MaskScope.Digits, KeepAfter = "@" })
+            .Should().Be("ab**@34");
+        MaskSpecs.Apply("ab12@34", new MaskSpec { Scope = MaskScope.Digits, KeepAfter = "@", MaskChar = "##" })
+            .Should().Be("ab####@34");
+    }
+
+    [Fact]
+    public void Custom_built_in_code_without_a_function_masks_every_character_as_SyntropyLog_does()
+    {
+        new MaskingRule(new Regex("^k$"), MaskingStrategy.Custom).Apply("hunter2").Should().Be("*******");
+    }
+
+    [Fact]
     public void A_negative_count_in_code_masks_as_zero()
     {
-        // From configuration a negative count is rejected at start; a spec built in code is clamped
-        // to zero, so it masks more, never less.
+        // A negative count is read as zero, so it masks more, never less. (Rejecting it at start
+        // from configuration is a pending PARITY-ROADMAP item.)
         MaskSpecs.Apply("secret", new MaskSpec { UnmaskStart = -3, UnmaskEnd = -1 }).Should().Be("******");
     }
 

@@ -482,9 +482,11 @@ listed here so they live in the roadmap like everything else:
       whose validator it extends). The binder parses `"scope"` as `Enum.Parse` does: `"1"` and
       `"All, Digits"` bind as `Digits`. A negative `unmaskStart`/`unmaskEnd` is clamped to 0 and an
       empty `maskChar` drops the masked characters — neither shows more, but neither does what was
-      written. Planned: `Sl4nConfigurationValidator` rejects them at start
-      (`OptionsValidationException`), as #22 does for `strategy`. Unknown names inside the spec stay
-      ignored (the user's decision, as in SyntropyLog).
+      written. And `"spec": {}` reaches the rule as no spec (an empty section does not bind), so the
+      `strategy` runs, where in JS an empty spec masks every character (found by the review). Planned:
+      `Sl4nConfigurationValidator` rejects them at start (`OptionsValidationException`), as #22 does
+      for `strategy`. Unknown names inside the spec stay ignored (the user's decision, as in
+      SyntropyLog).
 
 - [x] **Perf: per-key-name decision cache in masking** — DONE 2026-07-11 (family fix, found by
       the Java port's JMH suite; Java 4,497→1,187 ns/op, JS 442→183, Python 5,576→1,697, all
