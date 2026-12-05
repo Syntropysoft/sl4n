@@ -6,6 +6,12 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed — internal
+
+- **Package validation compares against 1.4.0.** `PackageValidationBaselineVersion` moves from
+  1.3.0 to 1.4.0 in `sl4n`, `sl4n.AspNetCore` and `sl4n.Testing`, now that 1.4.0 is on nuget.org:
+  a change that breaks what 1.4.0 published fails the pack.
+
 ## [1.4.0] — 2026-12-04
 
 Minor: nothing public is removed or changes signature. An overload becomes usable under Native
