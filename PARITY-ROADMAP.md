@@ -34,6 +34,11 @@ Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, A
   says so rather than implying a guarantee it cannot keep. .NET's `Regex` honours a real timeout
   (`RegexMatchTimeoutException`, see `MaskingEngine.cs`), so sl4n has a runtime backstop the
   reference cannot have. A difference in our favour — keep it, and do not "align" it away.
+- **A masking strategy name is accepted in any case; a rule may omit it.** JS checks the strategy
+  with `oneOf` (exact) and requires it. sl4n accepts `"redact"` for `Redact`, since .NET
+  configuration keys are case-insensitive and any case still names one strategy, and a rule
+  with no `strategy` runs `FullMask` (over-masks; documented on `MaskingRuleConfig`). Everything
+  else matches: one name or the host does not start (2026-12-04, PR #21).
 
 ---
 
@@ -385,11 +390,13 @@ listed here so they live in the roadmap like everything else:
       **Done (2026-12-04, unreleased): the declaration is what runs** — the user's decision: a
       configuration must do what it says. Aligned with Node: `Sl4nConfigurationValidator` checks
       each rule's `strategy` on the text as written (`MaskingRule.IsOneName`, names by `nameof`, no
-      reflection) and rejects a number, a comma list or padding with `OptionsValidationException`
-      naming the key and the value. One divergence kept on purpose: the name is accepted in any
+      reflection) and rejects a number, a comma list, padding, or entries under the key (an array,
+      an object, `…__strategy__0` over a name — the binder dropped the value and ran `FullMask`;
+      found by the review) with `OptionsValidationException` naming the key and the value. One divergence kept on purpose: the name is accepted in any
       case (Node's `includes` is exact), since .NET configuration keys are case-insensitive and any
       case still names one strategy. A rule with no strategy keeps `FullMask` (Node requires it).
-      `MaskingStrategyAsWrittenTests`: 10 seen red first; the old test that pinned numbers
+      `MaskingStrategyAsWrittenTests`: 10 seen red first, then 4 more for the entries under the
+      key, plus a guard for PascalCase keys; the old test that pinned numbers
       (`A_strategy_name_binds_in_any_case_and_by_its_number`) was rewritten — it pinned the bug.
       The AOT smoke checks `"FullMask, Email"`.
 

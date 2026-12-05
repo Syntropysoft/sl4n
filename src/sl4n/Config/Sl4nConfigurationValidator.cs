@@ -53,7 +53,9 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
     /// Masking rules whose <c>strategy</c>, as written, is not exactly one strategy's name. Both
     /// binders parse it as <c>Enum.Parse</c> does: <c>"4"</c> binds as <c>Redact</c> and
     /// <c>"FullMask, Email"</c> as <c>Email</c> (the values ORed) — a strategy other than the one
-    /// written, with no word. A rule with no strategy keeps the default and is not listed.
+    /// written, with no word. An array or an object under the key (or an environment variable such
+    /// as <c>…__strategy__0</c>) binds as no strategy at all, so the rule runs the default. A rule
+    /// with no strategy keeps the default and is not listed.
     /// </summary>
     internal static IReadOnlyList<(string Path, string Value)> StrategiesThatAreNotOneName(IConfiguration section)
     {
@@ -63,7 +65,18 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
         foreach (IConfigurationSection rule in rules.GetChildren())
         {
             IConfigurationSection? strategy = Child(rule, nameof(MaskingRuleConfig.Strategy));
-            if (strategy?.Value is null || MaskingRule.IsOneName(strategy.Value)) continue;
+            if (strategy is null) continue;
+
+            // Entries under the key — written as an array or an object, or laid over a name by an
+            // environment variable — win over any value: the binder drops the value and runs the
+            // default. Not one name either way.
+            IConfigurationSection[] entries = strategy.GetChildren().ToArray();
+            if (entries.Length > 0)
+            {
+                invalid.Add((strategy.Path, "[" + string.Join(", ", entries.Select(e => e.Value)) + "]"));
+                continue;
+            }
+            if (strategy.Value is null || MaskingRule.IsOneName(strategy.Value)) continue;
             invalid.Add((strategy.Path, strategy.Value));
         }
         return invalid;
