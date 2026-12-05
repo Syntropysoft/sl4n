@@ -57,8 +57,8 @@ public sealed class MessageMaskingTests
             template:  "Card charged {Amount} for {Email}",
             ("Amount", 299.9), ("Email", "john@example.com")));
 
-        entry["message"].Should().Be("Card charged 299.9 for j**n@example.com");
-        entry["Email"].Should().Be("j**n@example.com");
+        entry["message"].Should().Be("Card charged 299.9 for j***@example.com");
+        entry["Email"].Should().Be("j***@example.com");
         entry["Amount"].Should().Be(299.9);
         entry["message"].As<string>().Should().NotContain("john@example.com");
     }

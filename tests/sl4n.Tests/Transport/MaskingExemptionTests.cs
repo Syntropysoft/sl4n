@@ -79,9 +79,9 @@ public sealed class MaskingExemptionTests
         Dictionary<string, object?> entry = console.Entries.Single();
         entry["level"].Should().Be("information");
         entry["category"].Should().Be("Billing");
-        entry["Email"].Should().Be("j**n@example.com");
+        entry["Email"].Should().Be("j***@example.com");
         entry["Amount"].Should().Be(299.9);
-        entry["message"].Should().Be("Charged 299.9 for j**n@example.com");
+        entry["message"].Should().Be("Charged 299.9 for j***@example.com");
         entry.Should().NotContainKey("{OriginalFormat}");
     }
 
@@ -161,9 +161,9 @@ public sealed class MaskingExemptionTests
         Dictionary<string, object?> masked = console.Entries.Single();
         Dictionary<string, object?> audit  = ledger.Entries.Single();
 
-        masked["Email"].Should().Be("j**n@example.com");
+        masked["Email"].Should().Be("j***@example.com");
         audit["Email"].Should().Be("john@example.com");
-        masked["message"].Should().Be("Charged 299.9 for j**n@example.com");
+        masked["message"].Should().Be("Charged 299.9 for j***@example.com");
         audit["message"].Should().Be("Charged 299.9 for john@example.com");
 
         // Same entry: everything that is not the masking decision is identical.
@@ -191,7 +191,7 @@ public sealed class MaskingExemptionTests
 
         // Two projections, one pass over the caller's state — and both from the same copy.
         state.EnumerationCount.Should().Be(1);
-        console.Entries.Single()["Email"].Should().Be("j**n@example.com");
+        console.Entries.Single()["Email"].Should().Be("j***@example.com");
         ledger.Entries.Single()["Email"].Should().Be("john@example.com");
     }
 
@@ -371,7 +371,7 @@ public sealed class MaskingExemptionTests
         await sp.GetRequiredService<Channel<RawLogEvent>>().Reader.Completion;
         await worker.StopAsync(CancellationToken.None);
 
-        console.Entries.Single()["Email"].Should().Be("j**n@example.com");
+        console.Entries.Single()["Email"].Should().Be("j***@example.com");
         ledger.Entries.Single()["Email"].Should().Be("john@example.com");
     }
 
@@ -407,6 +407,6 @@ public sealed class MaskingExemptionTests
 
         Dictionary<string, object?> masked = console.Entries.Single();
         masked["retentionUntil"].Should().Be(audit["retentionUntil"]);
-        masked["Email"].Should().Be("j**n@example.com");
+        masked["Email"].Should().Be("j***@example.com");
     }
 }

@@ -462,9 +462,29 @@ listed here so they live in the roadmap like everything else:
 - [ ] **Hot reconfiguration** — no `IOptionsMonitor` wiring; MEL supports it natively. Evaluate
       hot-changing level/matrix (JS has runtime reconfiguration; Logback gives the JVM port `scan`
       for free).
-- [ ] **Masking fixture (stretch)** — sl4n's strategy-enum model predates the canonical `MaskSpec`;
+- [x] **Masking fixture (stretch)** — sl4n's strategy-enum model predates the canonical `MaskSpec`;
       it does NOT run the shared 17-case `mask-parity-cases.json` that JS/Python/Rust/JVM assert.
       Migrating to `MaskSpec` would put the whole family on one correctness contract.
+
+      **Done (2026-12-04, unreleased): sl4n speaks `MaskSpec`.** Asked by the user so that a rule
+      from configuration can describe its own mask with no code (`Custom` from configuration only
+      ran `FullMask`). `MaskSpec` + `MaskScope` (public, bindable, AOT-checked), interpreted by
+      `MaskSpecs.Apply` — SyntropyLog's `applyMask`, code points counted; the family fixture runs
+      here byte for byte, its SHA-256 pinned (`MaskSpecTests`). `MaskingRuleConfig.Spec` and
+      `new MaskingRule(regex, spec)` (copied). The user's decisions, all SyntropyLog's behavior: a
+      `spec` wins over the `strategy`; a name inside it that is not a field is ignored; `Custom`
+      from configuration without a `spec` still runs `FullMask`; and **the strategies are the
+      family's presets** (`Email` → `j***@`, `LastFour` digits only) — an emitted-output change,
+      tabled in the CHANGELOG's *Migrating* and pinned by test. Instead of one function per
+      strategy there is now one interpreter, as in the family.
+
+- [ ] **A `spec` from configuration is read as written** (follows the item above; waits for PR #22,
+      whose validator it extends). The binder parses `"scope"` as `Enum.Parse` does: `"1"` and
+      `"All, Digits"` bind as `Digits`. A negative `unmaskStart`/`unmaskEnd` is clamped to 0 and an
+      empty `maskChar` drops the masked characters — neither shows more, but neither does what was
+      written. Planned: `Sl4nConfigurationValidator` rejects them at start
+      (`OptionsValidationException`), as #22 does for `strategy`. Unknown names inside the spec stay
+      ignored (the user's decision, as in SyntropyLog).
 
 - [x] **Perf: per-key-name decision cache in masking** — DONE 2026-07-11 (family fix, found by
       the Java port's JMH suite; Java 4,497→1,187 ns/op, JS 442→183, Python 5,576→1,697, all

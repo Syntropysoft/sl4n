@@ -47,7 +47,7 @@ int Fail(string why)
 if (!output.Contains("SMOKE-MARKER"))     return Fail("log line was never emitted");
 if (output.Contains("john@example.com"))  return Fail("cleartext email leaked (message or field)");
 if (output.Contains("hunter2"))           return Fail("cleartext password leaked (message or field)");
-if (!output.Contains("j**n@example.com")) return Fail("masked email not found");
+if (!output.Contains("j***@example.com")) return Fail("masked email not found");
 if (!output.Contains("[REDACTED]"))       return Fail("password not redacted to [REDACTED] (since 1.3.0)");
 
 // The other half: the exempt sink must have received what the console was not allowed to see.
@@ -64,13 +64,18 @@ if (audit.GetValueOrDefault("message") as string is not string m || !m.Contains(
 
 // AddSl4n(IConfiguration) under AOT: the binding is source-generated, so it has to fill every kind of
 // member of Sl4nConfig with no reflection — nested dictionaries, the set, the list of rules with its
-// enum, the arrays of the matrix, the policies — and the bound rule has to mask.
+// enum and its nested spec, the arrays of the matrix, the policies — and the bound rules have to mask.
 IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
 {
     ["sl4n:masking:enableDefaultRules"]                 = "true",
     ["sl4n:masking:regexTimeoutMs"]                     = "250",
     ["sl4n:masking:rules:0:pattern"]                    = "^cuit$",
     ["sl4n:masking:rules:0:strategy"]                   = "LastFour",
+    ["sl4n:masking:rules:1:pattern"]                    = "^account$",
+    ["sl4n:masking:rules:1:spec:scope"]                 = "digits",
+    ["sl4n:masking:rules:1:spec:unmaskStart"]           = "2",
+    ["sl4n:masking:rules:1:spec:unmaskEnd"]             = "1",
+    ["sl4n:masking:rules:1:spec:maskChar"]              = "#",
     ["sl4n:context:source"]                             = "frontend",
     ["sl4n:context:maxInboundLength"]                   = "64",
     ["sl4n:context:autoGenerate:0"]                     = "correlationId",
@@ -90,7 +95,7 @@ Sl4nConfig bound = boundProvider.GetRequiredService<IOptions<Sl4nConfig>>().Valu
 IHostedService boundWorker = boundProvider.GetServices<IHostedService>().Single();
 await boundWorker.StartAsync(CancellationToken.None);
 boundProvider.GetRequiredService<ILoggerFactory>().CreateLogger("AotSmoke")
-    .LogInformation("Invoice for {Cuit} BOUND-MARKER", "20-12345678-9");
+    .LogInformation("Invoice for {Cuit} {Account} BOUND-MARKER", "20-12345678-9", "AR-1234567-8");
 await Task.Delay(1000);
 await boundWorker.StopAsync(CancellationToken.None);
 await boundProvider.DisposeAsync();
@@ -99,7 +104,9 @@ string boundOutput = boundCaptured.ToString();
 
 string? bindingFailure =
     bound.Masking.RegexTimeoutMs != 250                                   ? $"regexTimeoutMs = {bound.Masking.RegexTimeoutMs}" :
-    bound.Masking.Rules is not [{ Pattern: "^cuit$", Strategy: MaskingStrategy.LastFour }] ? "masking rules not bound" :
+    bound.Masking.Rules is not [{ Pattern: "^cuit$", Strategy: MaskingStrategy.LastFour, Spec: null },
+        { Pattern: "^account$", Spec: { Scope: MaskScope.Digits, UnmaskStart: 2, UnmaskEnd: 1, MaskChar: "#" } }]
+        ? "masking rules (with a nested spec) not bound" :
     bound.Context.Source != "frontend"                                    ? $"context.source = '{bound.Context.Source}'" :
     bound.Context.MaxInboundLength != 64                                  ? $"context.maxInboundLength = {bound.Context.MaxInboundLength}" :
     !bound.Context.AutoGenerate.SetEquals(new[] { "correlationId" })      ? "context.autoGenerate (a set) not bound" :
@@ -111,7 +118,8 @@ string? bindingFailure =
 if (bindingFailure is not null) return Fail($"AddSl4n(IConfiguration) under AOT: {bindingFailure}");
 if (!boundOutput.Contains("BOUND-MARKER"))  return Fail($"configuration-bound pipeline never emitted\n{boundOutput}");
 if (boundOutput.Contains("20-12345678-9"))  return Fail($"the rule bound from configuration did not mask the CUIT\n{boundOutput}");
-if (!boundOutput.Contains("*********78-9")) return Fail($"CUIT not masked LastFour by the bound rule\n{boundOutput}");
+if (!boundOutput.Contains("**-*****678-9")) return Fail($"CUIT not masked LastFour by the bound rule\n{boundOutput}");
+if (!boundOutput.Contains("AR-12#####-8"))  return Fail($"account not masked by the spec bound from configuration\n{boundOutput}");
 
 // And the shape check runs under AOT too: a matrix level given as a single value fails at startup
 // instead of leaving that level with no context fields.

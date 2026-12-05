@@ -15,7 +15,7 @@ public class ConsoleTransportBenchmark
         {
             ["level"]         = "information",
             ["category"]      = "Benchmark",
-            ["message"]       = "Order ord-001 placed for j**n@example.com",
+            ["message"]       = "Order ord-001 placed for j***@example.com",
             ["correlationId"] = "req-abc",
             ["orderId"]       = "ord-001",
             ["amount"]        = 299.9,

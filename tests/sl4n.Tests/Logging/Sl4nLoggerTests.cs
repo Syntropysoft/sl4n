@@ -56,7 +56,7 @@ public sealed class Sl4nLoggerTests
 
         IReadOnlyDictionary<string, object?> entry = pipeline.Transport.Entries.Single();
         entry["Amount"].Should().Be(299.90m);
-        entry["Email"].Should().Be("j**n@example.com");
+        entry["Email"].Should().Be("j***@example.com");
     }
 
     [Fact]

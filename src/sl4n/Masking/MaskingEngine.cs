@@ -74,13 +74,20 @@ public sealed class MaskingEngine
                     $"Masking rule {i} (pattern '{rc.Pattern}') has strategy '{rc.Strategy}', which is not a " +
                     $"{nameof(MaskingStrategy)}. Use one of: {MaskingRule.KnownNames}.");
 
+            // Runtime regex (no RegexOptions.Compiled → stays AOT-safe); timeout guards ReDoS.
+            Regex pattern = new(rc.Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout);
+
+            // An explicit spec wins over the strategy's preset, as in SyntropyLog.
+            if (rc.Spec is not null)
+            {
+                rules.Add(new MaskingRule(pattern, rc.Spec));
+                continue;
+            }
+
             // Custom cannot carry a function from config → fail-safe to FullMask (over-mask).
             MaskingStrategy strategy = rc.Strategy == MaskingStrategy.Custom
                 ? MaskingStrategy.FullMask
                 : rc.Strategy;
-
-            // Runtime regex (no RegexOptions.Compiled → stays AOT-safe); timeout guards ReDoS.
-            Regex pattern = new(rc.Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout);
             rules.Add(new MaskingRule(pattern, strategy));
         }
 

@@ -35,6 +35,7 @@
   <ItemGroup>
     <!-- The masking parity spec, generated from SyntropyLog (scripts/masking-parity-fixture.cjs). -->
     <None Include="Masking\syntropylog-default-masking.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Masking\mask-parity-cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -7,13 +7,34 @@ All notable changes to **sl4n** are documented here. This project adheres to
 ## [Unreleased]
 
 Next version: **minor (1.4.0)**. Nothing public is removed or changes signature: an overload
-becomes usable under Native AOT (attributes removed), and `sl4n` gains a dependency floor
-(`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). The behavior changes only reach a
-configuration, or a rule built in code, that was already wrong and was being ignored, misread or
-let through in clear — see *Migrating*, as in 1.3.0.
+becomes usable under Native AOT (attributes removed), `MaskSpec` and its members are added, and
+`sl4n` gains a dependency floor (`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). Two kinds of
+behavior change, both in *Migrating*: a configuration, or a rule built in code, that was already
+wrong and was being ignored, misread or let through in clear now fails at start; and the `Email`
+and `LastFour` strategies now emit the family's presets — what a masked value looks like changes,
+as the default rules' output did in 1.3.0.
+
+### Added
+
+- **`MaskSpec`: a rule describes its own mask, as data — SyntropyLog's primitive.** From
+  configuration, `{ "pattern": "^cuit$", "spec": { "scope": "digits", "unmaskStart": 2,
+  "unmaskEnd": 1 } }` turns `20-12345678-9` into `20-********-9`; in code,
+  `new MaskingRule(regex, new MaskSpec { … })`. Fields: `Redact`, `UnmaskStart`, `UnmaskEnd`,
+  `Scope` (`MaskScope.All`/`Digits`), `KeepAfter`, `MaskChar`, `PreserveLength`. It is
+  interpreted as SyntropyLog's `applyMask`, characters counted by code point, and the family's
+  fixture (`mask-parity-cases.json`, the 17 cases its TS, Rust, Python and Java ports assert) runs
+  here byte for byte. As in SyntropyLog, a `spec` wins over the rule's `strategy`, and a name
+  inside it that is not a field is ignored. Native AOT: bound by the source generator, checked by
+  the AOT smoke.
 
 ### Changed
 
+- **The `Email` and `LastFour` strategies are the family's presets.** Each strategy is now a
+  `MaskSpec` (SyntropyLog's `strategyToSpec`), so sl4n masks as every other port: `Email` keeps the
+  first character and the domain (`j***@example.com`; it kept the last character of the local part
+  too), and `LastFour` masks only the digits, keeping separators and letters
+  (`****-****-****-1234`; it masked every character but the last four). `FullMask` and `Redact` are
+  unchanged. This applies to the default rules too. See *Migrating* for what comes out differently.
 - **`AddSl4n(IConfiguration)` is Native AOT safe.** `Sl4nConfig` is bound by the configuration
   binding source generator (`EnableConfigurationBindingGenerator`), so the overload no longer
   carries `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and a project with trim warnings as
@@ -85,6 +106,22 @@ let through in clear — see *Migrating*, as in 1.3.0.
   `CompatibilitySuppressions.xml` along with the major bump.
 
 ### Migrating
+
+- **`Email` and `LastFour` emit differently** (the default rules for emails, cards, SSNs and phones
+  use them). A dashboard, alert or test matching the old shape needs the new one:
+
+  | Strategy | Value | Until 1.3.0 | Since 1.4.0 |
+  | :--- | :--- | :--- | :--- |
+  | `Email` | `john@example.com` | `j**n@example.com` | `j***@example.com` |
+  | `Email` | `ab@x.com` | `**@x.com` | `a*@x.com` |
+  | `Email` | `not-an-email` | `************` | `n***********` |
+  | `LastFour` | `4111-1111-1111-1234` | `***************1234` | `****-****-****-1234` |
+  | `LastFour` | `ABCD-1234-5678` | `**********5678` | `ABCD-****-5678` |
+  | `LastFour` | `12` | `**` | `12` |
+
+  `LastFour` now shows more of some values: letters and separators, and a value with four digits
+  or fewer, as the rest of the family does. Where that is too much, give the rule `Redact`,
+  `FullMask` or a `spec` of your own.
 
 - If the host now fails at start with `Failed to convert configuration value at 'sl4n:…'`, that
   entry of your configuration was being ignored: fix the value the message names.

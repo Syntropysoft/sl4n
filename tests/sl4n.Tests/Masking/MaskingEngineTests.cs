@@ -25,14 +25,14 @@ public sealed class MaskingEngineTests
     public void Email_Field_IsMasked(string fieldName)
     {
         Apply((fieldName, "john@example.com"))[fieldName]
-            .Should().Be("j**n@example.com");
+            .Should().Be("j***@example.com");
     }
 
     [Fact]
-    public void Email_PreservesFirstLastCharAndDomain()
+    public void Email_KeepsTheFirstCharacterAndTheDomain()
     {
         Apply(("email", "john.doe@example.com"))["email"]
-            .Should().Be("j******e@example.com");  // john.doe = 8 chars → j + 6 * + e
+            .Should().Be("j*******@example.com");  // the family's preset: john.doe → j + 7 *
     }
 
     // ── Credentials: redacted whole (since 1.3.0; until then, one asterisk per character) ──
@@ -121,7 +121,7 @@ public sealed class MaskingEngineTests
             ("amount",   299.90m),
             ("password", "secret123"));
 
-        result["email"].Should().Be("j**n@example.com");
+        result["email"].Should().Be("j***@example.com");
         result["amount"].Should().Be(299.90m);
         result["password"].Should().Be("[REDACTED]");
     }
@@ -217,7 +217,7 @@ public sealed class MaskingEngineTests
         IReadOnlyDictionary<string, object?> r = ApplyWith(engine,
             ("email", "john@example.com"), ("internalId", "abc123"));
 
-        r["email"].Should().Be("j**n@example.com");        // default rule still applies
+        r["email"].Should().Be("j***@example.com");        // default rule still applies
         r["internalId"].Should().Be(new string('*', 6));   // custom rule applies too
     }
 
@@ -290,8 +290,8 @@ public sealed class MaskingEngineTests
     {
         MaskingEngine engine = MaskingEngine.Create(new MaskingConfig { EnableDefaultRules = true });
 
-        ApplyWith(engine, ("email", "john@example.com"))["email"].Should().Be("j**n@example.com");
-        ApplyWith(engine, ("email", "anna@example.com"))["email"].Should().Be("a**a@example.com");
+        ApplyWith(engine, ("email", "john@example.com"))["email"].Should().Be("j***@example.com");
+        ApplyWith(engine, ("email", "anna@example.com"))["email"].Should().Be("a***@example.com");
         ApplyWith(engine, ("name", "John"))["name"].Should().Be("John");
         ApplyWith(engine, ("name", "Anna"))["name"].Should().Be("Anna");
 
@@ -333,7 +333,7 @@ public sealed class MaskingEngineTests
 
         // 'email' matches the safe FIRST rule — the pathological one is never consulted
         // (first match wins), so this key caches normally.
-        ApplyWith(engine, ("email", "john@example.com"))["email"].Should().Be("j**n@example.com");
+        ApplyWith(engine, ("email", "john@example.com"))["email"].Should().Be("j***@example.com");
         engine.DecisionCacheSize.Should().Be(1);
     }
 

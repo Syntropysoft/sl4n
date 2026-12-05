@@ -97,7 +97,7 @@ else
     string all = string.Join(" ", entry.Select(kv => $"{kv.Key}={kv.Value}"));
     if (all.Contains("john@example.com")) failures.Add("cleartext email leaked (message or field)");
     if (all.Contains("hunter2"))          failures.Add("cleartext password leaked (message or field)");
-    if (entry.GetValueOrDefault("Email") as string != "j**n@example.com")
+    if (entry.GetValueOrDefault("Email") as string != "j***@example.com")
         failures.Add($"Email not masked as expected: {entry.GetValueOrDefault("Email")}");
     if (entry.GetValueOrDefault("Password") as string != "[REDACTED]")
         failures.Add($"Password not redacted: {entry.GetValueOrDefault("Password")}");
