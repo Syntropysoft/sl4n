@@ -480,6 +480,42 @@ listed here so they live in the roadmap like everything else:
 - [ ] **Hot reconfiguration** — no `IOptionsMonitor` wiring; MEL supports it natively. Evaluate
       hot-changing level/matrix (JS has runtime reconfiguration; Logback gives the JVM port `scan`
       for free).
+
+**Unregistered until 2026-12-05** — found comparing sl4n 1.4.0 with SyntropyLog 2.1.0 (its
+`llms.txt`, and the source cited in each item). Searched for in sl4n's `src/`, this file and the
+README: none of the four was there. Each is either a gap to close or a salvedad to declare — **open
+boundary, the maintainer's call**; until decided, they are divergences, now registered.
+
+- [ ] **`service` on every entry.** JS stamps `service` with the logger's name, which for the
+      `default` route is `logger.serviceName` (`'unknown-service'` when unset) —
+      `LoggerFactory.ts` (`serviceName`, `loggerName`), `Logger.ts` (`service: this.name`), and
+      `service` is a reserved `withMeta` field. sl4n emits MEL's `category` (the logger category,
+      usually a type name) and nothing names the service. Candidates: a `ServiceName` option
+      stamped by the worker, or declare that the host's own enrichment (resource attributes, the
+      environment) owns it.
+- [ ] **Serialization caps: string length and depth.** JS defaults `maxStringLength: 300` and
+      `maxDepth: 10` (`constants.ts`, `DEFAULT_VALUES`). The 300-character cut is applied by the
+      native addon (`process_string` → `truncate`, `syntropylog-native/src/lib.rs`); in the pure-JS
+      pipeline `maxStringLength` is passed into the sanitization context and no use of it was found
+      in `src/` — a native/JS divergence in the reference itself, to report there. The depth cap is
+      applied on both paths (`DataSanitizer.ts`). sl4n cuts nothing: `Sanitizer` only strips
+      control characters and ANSI, so a 1 MB string goes out whole. Depth matters less here — values
+      are not walked (nested masking is a salvedad, *Phase 4*) — but the string cap does: it bounds
+      what one field can cost a sink.
+- [ ] **Durable delivery with retries and a DLQ.** JS's `DurableAdapterTransport` buffers
+      (`bufferSize` 1000), retries with exponential backoff (`maxRetries` 5, 100 ms → 30 s), hands
+      what it gives up on to `onDrop(entry, reason)` — the DLQ — can persist to `persistPath`, and by
+      default takes the durable path only for entries that carry a retention class
+      (`durableOnlyForRetention: true`) — `DurableAdapterTransport.ts`. sl4n's
+      `DurableFileTransport` is another design: a disk buffer that spools only during an outage and
+      empties itself (*Phase 4*), with no retry budget, no backoff, no drop callback and no
+      retention filter. Decide whether that design is the salvedad or the retries/DLQ are a gap.
+- [ ] **Transport routing by logger and per call.** JS routes by logger name
+      (`logger.transports` keys are routes; `getLogger('audit')` uses the `audit` route) and lets
+      one call change its sinks: `override(...)`, `add(...)`, `remove(...)` (`Logger.ts`). sl4n
+      sends every entry to every registered `ITransport` (the `Unmasked` keyed sink aside). MEL
+      already routes by category with provider filters, which may be the .NET answer — if so, it
+      is a salvedad to write down, not something to port.
 - [x] **Masking fixture (stretch)** — sl4n's strategy-enum model predates the canonical `MaskSpec`;
       it does NOT run the shared 17-case `mask-parity-cases.json` that JS/Python/Rust/JVM assert.
       Migrating to `MaskSpec` would put the whole family on one correctness contract.
