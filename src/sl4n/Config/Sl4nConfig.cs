@@ -2,8 +2,8 @@ namespace Sl4n;
 
 /// <summary>
 /// Everything sl4n is told at startup. Bind it from configuration with
-/// <c>AddSl4n(configuration)</c>, or build it in code with <c>AddSl4n(cfg =&gt; …)</c> — the code
-/// path is the AOT-safe one, since binding uses reflection.
+/// <c>AddSl4n(configuration)</c>, or build it in code with <c>AddSl4n(cfg =&gt; …)</c> — both are
+/// Native AOT safe (the binding is source generated). The delegates can only be set in code.
 /// </summary>
 public sealed class Sl4nConfig
 {

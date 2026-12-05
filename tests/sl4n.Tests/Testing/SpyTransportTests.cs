@@ -68,7 +68,7 @@ public sealed class SpyTransportTests
         await worker.StopAsync(CancellationToken.None);
 
         spy.Count.Should().Be(1);
-        spy.Entries[0]["Email"].Should().Be("j**n@example.com");
+        spy.Entries[0]["Email"].Should().Be("j***@example.com");
     }
 
     // ── DI wiring ────────────────────────────────────────────────────────────────

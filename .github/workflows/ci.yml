@@ -22,11 +22,56 @@ jobs:
       - name: Restore
         run: dotnet restore
 
+      # A High or Critical advisory anywhere in the solution — published packages, tests,
+      # benchmarks, transitive included — fails the job. Until 1.3.0 none of this was checked: two
+      # High advisories sat in the dev projects from 1.1.0 on, found only by a manual pre-flight.
+      # `dotnet list package` exits 0 whatever it finds, so the verdict comes from its JSON.
+      # Moderate and Low are printed (the table) but do not fail.
+      - name: Vulnerable packages (High/Critical fail)
+        run: |
+          dotnet list sl4n.slnx package --vulnerable --include-transitive
+          report="$RUNNER_TEMP/vulnerable.json"
+          dotnet list sl4n.slnx package --vulnerable --include-transitive --format json > "$report"
+          # A report that could not be built (a source unreachable, a project not restored) is not
+          # a clean one: it says so under "problems", and that fails too.
+          if [ "$(jq '(.problems // []) | length' "$report")" != "0" ]; then
+            echo "::error::the vulnerability report has problems, so it proves nothing:"
+            jq '.problems' "$report"
+            exit 1
+          fi
+          blocking="$(jq -r '
+            .projects[] | (.path | split("/") | last) as $proj
+            | .frameworks[]? | ((.topLevelPackages // []) + (.transitivePackages // []))[]
+            | . as $pkg | .vulnerabilities[]
+            | select(.severity == "High" or .severity == "Critical")
+            | "\($proj): \($pkg.id) \($pkg.resolvedVersion) — \(.severity) \(.advisoryurl)"
+          ' "$report")"
+          if [ -n "$blocking" ]; then
+            echo "::error::High/Critical advisories in the solution:"
+            echo "$blocking"
+            exit 1
+          fi
+          echo "No High or Critical advisories."
+
       - name: Build
         run: dotnet build --no-restore --configuration Release
 
       - name: Test
         run: dotnet test tests/sl4n.Tests/sl4n.Tests.csproj --no-build --configuration Release --verbosity normal
+
+      # The three src/*.csproj have EnablePackageValidation: packing compares the public API with
+      # PackageValidationBaselineVersion (the last version on nuget.org) and fails on a breaking
+      # change — CP0001 type removed, CP0002 member removed or made internal, and so on.
+      - name: Pack (public API validated against the baseline)
+        run: |
+          for p in sl4n sl4n.AspNetCore sl4n.Testing; do
+            dotnet pack "src/$p/$p.csproj" --no-build --configuration Release --output "$RUNNER_TEMP/nupkgs"
+          done
+
+      # The step above is only ever green on a healthy tree. This one shows it can go red: a known
+      # break planted in a temp copy of src/sl4n must fail the pack with CP0002.
+      - name: Package validation canary (a planted break must fail)
+        run: scripts/package-validation-canary.sh
 
   # "NativeAOT-compatible" is executed, not claimed: publish a real consumer app with
   # PublishAot and RUN the binary — it logs PII through the README quick-start idiom and
@@ -52,6 +97,29 @@ jobs:
 
       - name: Execute the AOT binary
         run: ./out-aot/sl4n.AotSmoke
+
+  # The smoke above runs src/ through a ProjectReference. This one runs what gets PUBLISHED: packs
+  # the three packages into a local feed, installs them into samples/sl4n.PackageTest (sl4n* only
+  # from that feed, into an isolated packages folder, so a same-version copy cached from nuget.org
+  # cannot stand in), publishes it with PublishAot and RUNS it: one HTTP request through Kestrel
+  # and the sl4n.AspNetCore middleware, captured by sl4n.Testing's SpyTransport, masked.
+  package-smoke:
+    name: Package smoke (pack, install from a local feed, AOT publish + execute)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install AOT prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+
+      - name: Pack, install, publish with NativeAOT and execute (linux-x64)
+        run: scripts/package-smoke.sh linux-x64
 
   # The agent's tooling (.claude/, .githooks/, scripts/) is a layer no other gate reads: the hooks
   # are wired per machine and can be bypassed, so the only place it is checked for everyone is

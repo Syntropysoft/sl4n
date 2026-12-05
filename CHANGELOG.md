@@ -6,9 +6,157 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-04
+
+Minor: nothing public is removed or changes signature. An overload becomes usable under Native
+AOT (attributes removed), `MaskSpec` and its members are added, and `sl4n` gains a dependency floor
+(`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). **Two kinds of behavior change, both in
+*Migrating*:** a configuration, or a rule built in code, that was already wrong and was being
+ignored, misread or let through in clear now fails at start; and the `Email` and `LastFour`
+strategies now emit the family's presets — what a masked value looks like changes, as the default
+rules' output did in 1.3.0.
+
+### Added
+
+- **`MaskSpec`: a rule describes its own mask, as data — SyntropyLog's primitive.** From
+  configuration, `{ "pattern": "^cuit$", "spec": { "scope": "digits", "unmaskStart": 2,
+  "unmaskEnd": 1 } }` turns `20-12345678-9` into `20-********-9`; in code,
+  `new MaskingRule(regex, new MaskSpec { … })`. Fields: `Redact`, `UnmaskStart`, `UnmaskEnd`,
+  `Scope` (`MaskScope.All`/`Digits`), `KeepAfter`, `MaskChar`, `PreserveLength`. It is
+  interpreted as SyntropyLog's `applyMask`, characters counted by code point, and the family's
+  fixture (`mask-parity-cases.json`, the 17 cases its TS, Rust, Python and Java ports assert) runs
+  here byte for byte. As in SyntropyLog, a `spec` wins over the rule's `strategy`, a name inside
+  it that is not a field is ignored, and `"spec": {}` masks every character. Its values are read
+  as written, as `strategy` is: a `scope` that is not one name (`"1"` and `"All, Digits"` would
+  bind as `Digits`), a negative count, an empty `maskChar`, a list where a value goes
+  (`"redact": [true]` bound as `false`) or a spec written as a single value stops the host at start
+  with `OptionsValidationException`. Native AOT: bound by the source generator, checked by the AOT
+  smoke.
+
+### Changed
+
+- **The `Email` and `LastFour` strategies are the family's presets.** Each strategy is now a
+  `MaskSpec` (SyntropyLog's `strategyToSpec`), so sl4n masks as every other port: `Email` keeps the
+  first character and the domain (`j***@example.com`; it kept the last character of the local part
+  too), and `LastFour` masks only the digits, keeping separators and letters
+  (`****-****-****-1234`; it masked every character but the last four). `FullMask` and `Redact` are
+  unchanged. This applies to the default rules too. See *Migrating* for what comes out differently.
+- **`AddSl4n(IConfiguration)` is Native AOT safe.** `Sl4nConfig` is bound by the configuration
+  binding source generator (`EnableConfigurationBindingGenerator`), so the overload no longer
+  carries `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and a project with trim warnings as
+  errors builds with it (it failed with IL2026/IL3050 — reported by stockflow against 1.1.0). A
+  well-formed configuration binds as before: nested dictionaries, the `AutoGenerate` set, the rules
+  with their strategy, the matrix arrays, the retention policies (`AddSl4nConfigurationBindingTests`,
+  written against the reflection binder first; and bound, published and executed in the AOT smoke).
+  A malformed one is where the two binders differ — the next two entries. `sl4n`
+  now depends on `Microsoft.Extensions.Configuration.Binder` 8.0.2 directly: the generator in 8.0.0
+  emits a `SYSLIB1100` per reflection type reachable from the `OnLogFailure`/`OnMaskingError`
+  delegates.
+- **A value that does not convert inside a rule or a retention policy fails at startup.** Up to
+  1.3.0 the reflection binder dropped that element with no error — a custom masking rule with a
+  misspelled `strategy` simply did not exist, and its field went to the default rules or out in
+  clear; a policy with `"years": "seven"` vanished and `BeginRetentionScope` failed later, on a log
+  call. Now reading the options throws `InvalidOperationException` naming the key, at host start —
+  where an invalid scalar (`"regexTimeoutMs": "abc"`) already failed.
+- **A `loggingMatrix` level that is not a non-empty array fails at startup.** `"error": "*"`,
+  `"error": []`, or `sl4n__loggingMatrix__error=*` in the environment: the generated binder makes
+  that level an empty list — no context field on any line at that level, silently — where the
+  reflection binder skipped the key and the level fell back to `default`. Neither is what was
+  written, so reading the options now throws `OptionsValidationException` naming the key
+  (`sl4n:loggingMatrix:error must be an array of field names, e.g. ["*"]`). The same happens when a
+  single value is laid over an array (an environment variable over `appsettings.json`), which the
+  binder ignored. Only configuration is checked: an empty level set in code is still accepted.
+
+### Fixed
+
+- **A masking strategy outside the enum no longer lets the value through in clear.** An enum takes
+  any number, and both configuration binders produce one: `"strategy": "99"` binds as
+  `(MaskingStrategy)99`, `"strategy": "Redact, LastFour"` as `(MaskingStrategy)6`. `MaskingRule`
+  had no arm for it and returned the value as it came — and since 1.3.0 custom rules run before the
+  defaults, so `{ "pattern": "^password$", "strategy": "99" }` beat the default `[REDACTED]` and
+  `password` went out in clear. Now such a rule stops the host from starting:
+  `MaskingEngine.Create` throws `Sl4nConfigurationException` naming the rule's index, pattern and
+  strategy, and the `MaskingRule` constructor throws `ArgumentOutOfRangeException` for a cast built
+  in code. Raised where the services are built, never from the logging path.
+- **A masking strategy in configuration means exactly what is written.** Both binders parse it as
+  `Enum.Parse` does, so a number or a comma list became some other strategy with no word:
+  `"FullMask, Email"` bound as `Email` (a password came out as `h*****2@example.com`), `"4"` as
+  `Redact`; an array (`["Redact"]`) or `sl4n__masking__rules__0__strategy__0` laid over a name
+  bound as no strategy and ran `FullMask`. `AddSl4n(IConfiguration)` now accepts exactly one
+  strategy name, in any case, as the Node reference does (`oneOf(Object.values(MaskingStrategy))`);
+  anything else stops the host with `OptionsValidationException` naming the key and the value as
+  written. A rule with no strategy keeps the default, `FullMask`.
+
+### Changed — internal
+
+- **CI fails on a High or Critical package advisory.** A new step in `ci.yml` runs
+  `dotnet list package --vulnerable --include-transitive` over the whole solution — the published
+  packages, the tests and the benchmarks — and fails on any High or Critical, transitive included.
+  The command exits 0 whatever it finds, so the verdict comes from its JSON; a report with
+  `problems` (a source it could not reach) fails too, since it proves nothing. Seen red on its own
+  commit in PR #17 before the bump below.
+- **The dev projects no longer pull vulnerable packages.** Pinned in `sl4n.Tests`:
+  `System.Text.Json` 8.0.0 → 8.0.6 (GHSA-hh2w-p6rv-4g7w, GHSA-8g4q-xg66-9fp4), `System.Net.Http`
+  4.3.0 → 4.3.4 (GHSA-7jgj-8wvc-jh57) and `System.Text.RegularExpressions` 4.3.0 → 4.3.1
+  (GHSA-cmhx-cq75-c4mj); in `sl4n.Benchmarks`, `System.Text.Json` → 8.0.6. All High, all
+  transitive. The three published packages had none and are unchanged.
+- **CI installs the packed `.nupkg` and runs it under Native AOT.** A new job, `package-smoke`
+  (`scripts/package-smoke.sh`), packs `sl4n`, `sl4n.AspNetCore` and `sl4n.Testing` into a local
+  feed, installs them into `samples/sl4n.PackageTest` — no `ProjectReference`, `sl4n*` mapped to
+  that feed only, restored into an isolated packages folder — publishes it with `PublishAot` and
+  executes it: one HTTP request through Kestrel and `UseSl4n()`, the correlation id in and back out,
+  PII masked in what `SpyTransport` captured, and the three assemblies at the packed version. Until
+  now the AOT smoke ran `src/` by `ProjectReference`, and nothing installed what NuGet gets.
+  `samples/sl4n.PackageTest` was pinned to 1.0.0 and run by nothing; it is now that consumer.
+- **A breaking change to the public API fails the pack.** `sl4n`, `sl4n.AspNetCore` and
+  `sl4n.Testing` enable package validation against 1.3.0 (`EnablePackageValidation`,
+  `PackageValidationBaselineVersion`): `dotnet pack` compares the new package with the published
+  one and fails on a removed type or member, a changed signature and the like (the `CP`
+  diagnostics of API Compat). CI packs the three on every PR, and
+  `scripts/package-validation-canary.sh` plants a known break — `MaskingPatterns.CredentialField()`
+  made internal, in a temp copy — and requires the pack to fail with `CP0002`, so the check is seen
+  red, not only green. Until now the bump was decided by reading the diff. The baseline moves by
+  hand to each version once it is on nuget.org; a deliberate break is recorded in
+  `CompatibilitySuppressions.xml` along with the major bump.
+
+### Migrating
+
+- **`Email` and `LastFour` emit differently** (the default rules for emails, cards, SSNs and phones
+  use them). A dashboard, alert or test matching the old shape needs the new one:
+
+  | Strategy | Value | Until 1.3.0 | Since 1.4.0 |
+  | :--- | :--- | :--- | :--- |
+  | `Email` | `john@example.com` | `j**n@example.com` | `j***@example.com` |
+  | `Email` | `ab@x.com` | `**@x.com` | `a*@x.com` |
+  | `Email` | `not-an-email` | `************` | `n***********` |
+  | `Email` | `a@x.com` | `*******` | `a@x.com` |
+  | `LastFour` | `4111-1111-1111-1234` | `***************1234` | `****-****-****-1234` |
+  | `LastFour` | `ABCD-1234-5678` | `**********5678` | `ABCD-****-5678` |
+  | `LastFour` | `12` | `**` | `12` |
+
+  Both now show more of some values, as the rest of the family does: `Email` an address whose
+  local part is one character (`a@x.com`, whole), `LastFour` letters and separators, and a value
+  with four digits or fewer. Where that is too much, give the rule `Redact`, `FullMask` or a
+  `spec` of your own.
+- **`new MaskingRule(regex, MaskingStrategy.Custom)` with no function** masks every character, as
+  SyntropyLog does. It used to return `[REDACTED]` through `OnMaskingError`
+  (a `NullReferenceException`); pass the function, or a `MaskSpec`.
+- If the host now fails at start with `Failed to convert configuration value at 'sl4n:…'`, that
+  entry of your configuration was being ignored: fix the value the message names.
+- If it fails with `sl4n:loggingMatrix:<level> must be an array of field names`, write that level
+  as an array: `"error": ["*"]`, or `sl4n__loggingMatrix__error__0=*` in the environment.
+- If it fails with `sl4n:masking:rules:N:strategy is '…', which is not one MaskingStrategy name`,
+  write exactly one name: `FullMask`, `Email`, `LastFour`, `Custom` or `Redact`. A number (`"4"`),
+  a comma list (`"FullMask, Email"`) or an array used to run a different strategy from the one
+  written; the numbers were `0` FullMask, `1` Email, `2` LastFour, `3` Custom, `4` Redact.
+- If it fails with `Masking rule N (pattern '…') has strategy '…', which is not a MaskingStrategy`,
+  a `MaskingConfig` built in code carries a cast outside the enum: use one of the names above.
+- With `IOptionsMonitor<Sl4nConfig>` and a configuration that reloads, a bad value now makes the
+  reload throw where the bad entry used to be dropped; it already did for a bad scalar.
+
 ## [1.3.0] — 2026-12-04
 
-Reported by stockflow against 1.2.0 (`PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one
+Reported by stockflow against 1.2.0 (`pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`). Minor: one
 strategy and one option enter, no signature changes — **but more fields are masked, and credentials
 come out as `[REDACTED]` instead of asterisks.** If a test of yours asserts on the old output, see
 *Migrating* below.
@@ -202,6 +350,7 @@ honest.
   and the logger call gets *faster*, so a pipeline regression could show up as a benchmark win.
   The new benchmark times `Build()` over one event with no channel and no transports.
 
+[1.4.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.1.0

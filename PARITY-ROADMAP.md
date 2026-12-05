@@ -34,6 +34,11 @@ Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, A
   says so rather than implying a guarantee it cannot keep. .NET's `Regex` honours a real timeout
   (`RegexMatchTimeoutException`, see `MaskingEngine.cs`), so sl4n has a runtime backstop the
   reference cannot have. A difference in our favour — keep it, and do not "align" it away.
+- **A masking strategy name is accepted in any case; a rule may omit it.** JS checks the strategy
+  with `oneOf` (exact) and requires it. sl4n accepts `"redact"` for `Redact`, since .NET
+  configuration keys are case-insensitive and any case still names one strategy, and a rule
+  with no `strategy` runs `FullMask` (over-masks; documented on `MaskingRuleConfig`). Everything
+  else matches: one name or the host does not start (2026-12-04, PR #22).
 
 ---
 
@@ -293,7 +298,8 @@ listed here so they live in the roadmap like everything else:
       `Channel.CreateUnbounded`, so the production bounded path is never exercised.
 
 - [x] **The worker read MEL's state on its own thread, after the data behind it was gone.** ✅ DONE
-      2026-12-04 (1.2.0). Reported by stockflow against 1.1.0 (its fichas 029 and 043):
+      2026-12-04 (1.2.0). Reported by stockflow against 1.1.0 (its fichas 029 and 043,
+      `pedidos/PEDIDO-STOCKFLOW-estado-del-log.md`):
       ASP.NET's `HostingRequestFinishedLog` reads the request's `HttpContext` when enumerated, the
       worker enumerated it after Kestrel recycled the context, and a `NullReferenceException` —
       the worker only caught `ObjectDisposedException` — ended `RunAsync` for the life of the
@@ -305,7 +311,7 @@ listed here so they live in the roadmap like everything else:
       request whose log is read after the request ended.
 
 - [x] **The default masking rules were a rewrite, not a port.** ✅ DONE 2026-12-04 (1.3.0).
-      Reported by stockflow (its ficha 029, `PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`): sl4n's
+      Reported by stockflow (its ficha 029, `pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`): sl4n's
       defaults were anchored (`^(token|key|auth|jwt|bearer)$`), so `RefreshToken`, `access_token`
       and `ClientSecret` went out in clear, while SyntropyLog matches each term anywhere in the name;
       and credentials were `FullMask`, one `*` per character, while SyntropyLog redacts them to
@@ -325,6 +331,75 @@ listed here so they live in the roadmap like everything else:
       Not done, on purpose: skipping the 1.2.0 state copy for states known not to read live data —
       no reliable way to tell such a state apart, so the copy stays.
 
+- [x] **The packed `.nupkg` is installed and run under Native AOT** (gap named in the chasis
+      §5.1, 2026-12-04). The AOT smoke ran `src/` by `ProjectReference`, and
+      `samples/sl4n.PackageTest` was pinned to 1.0.0 with no gate running it — so a package missing
+      a dependency, a framework reference or a file could ship green. **Done (unreleased):**
+      `scripts/package-smoke.sh`, CI job `package-smoke`. It packs the three, installs them into
+      `samples/sl4n.PackageTest` from a local feed (source mapping: `sl4n*` from there only;
+      isolated packages folder; the script checks `.nupkg.metadata` says so), publishes with
+      `PublishAot` and executes. Verified by hand that it goes red when the mapping lets nuget.org
+      serve 1.3.0 (NuGet took nuget.org's copy) and when the binary expects another version.
+      Not covered: `publish.yml` packs again on the tag instead of reusing what was smoked.
+
+- [x] **A breaking change to the public API is caught by a gate** (gap named in the chasis §5.1,
+      2026-12-04: no API snapshot, no package validation — the bump was decided by reading).
+      **Done (unreleased):** package validation in the three `src/*.csproj` against 1.3.0; CI packs
+      them on every PR, so a break against the baseline fails `Build & Test`. Shown red by
+      `scripts/package-validation-canary.sh` (CI step; plants `MaskingPatterns.CredentialField()`
+      → internal in a temp copy, requires `CP0002`) and, by hand, with the same break in the tree
+      (`dotnet pack src/sl4n` → `CP0002`, exit 1) and with validation switched off (the canary goes
+      red: "let a breaking change through"). What it does not see: additive vs. internal (minor vs.
+      patch) and changes in what is emitted — still decided by reading. The canary only plants in
+      `sl4n`; the other two carry the same property and are packed by the same step. The baseline
+      (`PackageValidationBaselineVersion`) is moved by hand after each release.
+
+- [x] **Bug — a masking strategy outside the enum leaves the value in clear** (found 2026-12-04
+      while validating the config binder). `MaskingRule.Apply` ends in `_ => value`, and both
+      binders accept a number for the enum: `{ "pattern": "^password$", "strategy": "99" }` binds as
+      `(MaskingStrategy)99`, and `MaskingEngine.Create` with that rule turns `password=hunter2` into
+      `password=hunter2` (by hand, no test yet). A flags-style value binds out of the enum too:
+      `"strategy": "Redact, LastFour"` → `(MaskingStrategy)6`, with both binders (found by the
+      review of PR #20). Since 1.3.0 custom rules run before the defaults, so
+      such a rule also overrides the default `[REDACTED]`. Also reachable from code with a cast.
+      Likely fix, in line with `Custom` from config already falling back to `FullMask`: treat an
+      undefined strategy as `FullMask` (or reject it at `Create`) — the test in red first.
+
+      **Done (2026-12-04, unreleased): rejected, not guessed** — the user's decision («Fail at
+      startup»), in line with the fail-fast of PR #20. `MaskingRule.IsKnown` (pure, listed by hand,
+      no reflection) is checked by `MaskingEngine.Create` → `Sl4nConfigurationException` with the
+      rule's index, pattern and strategy, at host start; and by the `MaskingRule` constructor →
+      `ArgumentOutOfRangeException` for a cast in code. `Apply`'s default arm now redacts
+      (unreachable, fail-secure). `MaskingStrategyOutsideEnumTests`: four tests seen red first (no
+      exception was thrown), plus a guard that every defined strategy changes the value, so the
+      next member added to the enum cannot fall through. The AOT smoke checks `"99"` too. A comma
+      list that ORs into a defined value still gets in: next item.
+
+- [x] **Bug — a comma-listed strategy that ORs into a defined value is accepted as that value**
+      (found 2026-12-04 by the review of the fix above; empirical, by hand in a probe, no test
+      yet). The binder ORs a comma list: `"FullMask, Email"` → `Email` (a password comes out as
+      `h*****2@example.com`), `"FullMask, LastFour"` → `LastFour`, `"Email, LastFour"` → `Custom`
+      (→ `FullMask` from config), `"FullMask, Redact"` → `Redact`. Numbers (`"4"`) and any case
+      (`"redact"`) are accepted too. The Node reference rejects anything that is not exactly one
+      enum value at init (`syntropylog/src/config/config.validator.ts:77`,
+      `oneOf(Object.values(MaskingStrategy))`): an unregistered divergence. **Open boundary, the
+      user's:** must a comma list fail even when it lands on a defined value, and are numbers part
+      of the contract? If rejected, it can be caught on the raw text in `Sl4nConfigurationValidator`,
+      which already gets the `IConfiguration`. The CHANGELOG no longer promises numbers.
+
+      **Done (2026-12-04, unreleased): the declaration is what runs** — the user's decision: a
+      configuration must do what it says. Aligned with Node: `Sl4nConfigurationValidator` checks
+      each rule's `strategy` on the text as written (`MaskingRule.IsOneName`, names by `nameof`, no
+      reflection) and rejects a number, a comma list, padding, or entries under the key (an array,
+      an object, `…__strategy__0` over a name — the binder dropped the value and ran `FullMask`;
+      found by the review) with `OptionsValidationException` naming the key and the value. One divergence kept on purpose: the name is accepted in any
+      case (Node's `includes` is exact), since .NET configuration keys are case-insensitive and any
+      case still names one strategy. A rule with no strategy keeps `FullMask` (Node requires it).
+      `MaskingStrategyAsWrittenTests`: 10 seen red first, then 4 more for the entries under the
+      key, plus a guard for PascalCase keys; the old test that pinned numbers
+      (`A_strategy_name_binds_in_any_case_and_by_its_number`) was rewritten — it pinned the bug.
+      The AOT smoke checks `"FullMask, Email"`.
+
 - [ ] **Carry to SyntropyLog what 1.3.0 found** (family items, not sl4n's): custom masking rules
       evaluated before the defaults; a length cap on inbound context headers (`correlation.ts` only
       trims); and the camelCase twins its own comment promises but its patterns miss
@@ -332,13 +407,47 @@ listed here so they live in the roadmap like everything else:
       `mobile_number`, `connection_string` have a mandatory underscore). Regenerate sl4n's fixture
       afterwards and drop the matching entries from `MaskingParityTests.Divergences`.
 
-- [ ] **`AddSl4n(IConfiguration)` is not usable under Native AOT** (stockflow, 2026-12-04, against
+- [x] **`AddSl4n(IConfiguration)` is not usable under Native AOT** (stockflow, 2026-12-04, against
       1.1.0): it carries `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, so a project with trim
       warnings as errors fails to build (IL2026, IL3050). The configuration binding source generator
-      (`EnableConfigurationBindingGenerator`) could make it AOT-safe — `TODO: validar` that it covers
-      `Sl4nConfig`'s dictionaries and sets. The `Action<Sl4nConfig>` overload works meanwhile.
+      (`EnableConfigurationBindingGenerator`) could make it AOT-safe — validated, `empírico`, below.
+      The `Action<Sl4nConfig>` overload works meanwhile.
 
-- [ ] **Two High advisories in the dev-only projects** (found at the 1.1.0 release pre-flight,
+      **Done (2026-12-04, unreleased).** The generator binds all of `Sl4nConfig`: nested
+      dictionaries, the `AutoGenerate` set, the list of rules with its enum, the matrix arrays, the
+      policies — `AddSl4nConfigurationBindingTests` (written against the reflection binder, then
+      green on the generated one) and `tests/sl4n.AotSmoke`, now with `TreatWarningsAsErrors`, which
+      binds a full section, is published with `PublishAot` and executed. With the attributes back,
+      the same smoke fails to build with stockflow's IL2026/IL3050 (by hand). Two things found on
+      the way, each measured with a clean build per combination (an incremental one reuses the
+      compile when only the generator property changes, and lies):
+      - Binder **8.0.0**'s generator emits 42 `SYSLIB1100` for the reflection types reachable from
+        the two `Action<…>` properties; **8.0.2** emits none. `sl4n` now references Binder 8.0.2.
+      - The one behavioral difference: an element of a collection whose value does not convert (a
+        rule with `"strategy": "Shred"`, a policy with `"years": "seven"`) was **dropped silently** by
+        the reflection binder (8.0.0 and 8.0.2 alike) and **throws** `InvalidOperationException` with
+        the generated one, when the options are read. Fail-fast accepted by the user
+        (2026-12-04, «Sí, que falle»); pinned by tests named for it; CHANGELOG *Migrating*.
+      - A second one, found by the independent review of PR #20 (23 malformed configurations run
+        through both binders): a `loggingMatrix` level given as a single value or an empty array
+        (`"error": "*"`, `"error": []`, `sl4n__loggingMatrix__error=*`) was skipped by reflection —
+        the level fell back to `default` — and is bound as an EMPTY level by the generated binder,
+        which drops every context field at that level, silently. Also fail-fast, by the user's
+        decision: `Sl4nConfigurationValidator` (`IValidateOptions<Sl4nConfig>`, registered by the
+        `IConfiguration` overload only) rejects a level that is not a non-empty array, and a single
+        value laid over an array; runs in the AOT smoke too.
+      - Everything else the review probed matched: `"redact"` and `"2"` converting, duplicates
+        collapsing in the set, null sections, unknown keys, key casing, combining with an earlier
+        `Configure`. Bump: minor (1.4.0).
+
+- [ ] **Suggestion — skip the state copy when the state cannot read live data** (stockflow,
+      2026-12-04, `pedidos/PEDIDO-STOCKFLOW-enmascarado-y-correlacion.md`, unmeasured idea). The 1.2.0
+      copy costs one allocation per call with state (`ComparativeBenchmark` 601 B / 285 ns → 827 B /
+      333 ns). A state generated by `[LoggerMessage]` might be safe to read later, so the copy could be
+      skipped for it. Open question first: whether such a state can be told apart reliably; if it
+      cannot, the copy stays — it is what keeps the worker alive.
+
+- [x] **Two High advisories in the dev-only projects** (found at the 1.1.0 release pre-flight,
       2026-08-23). `dotnet list package --vulnerable --include-transitive`:
       `System.Text.Json 8.0.0` (High, GHSA-hh2w-p6rv-4g7w) pulled transitively into
       `sl4n.Benchmarks`, and `System.Net.Http 4.3.0` (High, GHSA-7jgj-8wvc-jh57) into `sl4n.Tests`.
@@ -348,6 +457,16 @@ listed here so they live in the roadmap like everything else:
       nothing in CI would have told us: there is no vulnerability check in any workflow. Two things
       to do: bump the transitive pins, and add `dotnet list package --vulnerable` to CI so the next
       one is caught by the pipeline rather than by someone running a pre-flight by hand.
+
+      **Done (2026-12-04, PR #17, unreleased).** There were more than two by then: the same command
+      reported six findings — `System.Text.Json` 8.0.0 with a second High (GHSA-8g4q-xg66-9fp4) in
+      both projects, and `System.Text.RegularExpressions` 4.3.0 (High, GHSA-cmhx-cq75-c4mj) in
+      `sl4n.Tests`, through xunit → `NETStandard.Library` 1.6.1. All pinned to fixed versions in the
+      two `.csproj` (`System.Text.Json` 8.0.6, `System.Net.Http` 4.3.4,
+      `System.Text.RegularExpressions` 4.3.1), with a comment naming the parent that brings each, so
+      the pin can go when the parent is bumped. `ci.yml` now has the check: High or Critical anywhere
+      in the solution fails `Build & Test` — seen red on the commit that added it, green after the
+      pins.
 
 - [ ] **PackageTags honesty (priority)** — `sl4n.csproj` lists `opentelemetry` in `PackageTags`
       but no OTel integration exists anywhere in the code. Honest-positioning rule: remove the tag,
@@ -361,9 +480,45 @@ listed here so they live in the roadmap like everything else:
 - [ ] **Hot reconfiguration** — no `IOptionsMonitor` wiring; MEL supports it natively. Evaluate
       hot-changing level/matrix (JS has runtime reconfiguration; Logback gives the JVM port `scan`
       for free).
-- [ ] **Masking fixture (stretch)** — sl4n's strategy-enum model predates the canonical `MaskSpec`;
+- [x] **Masking fixture (stretch)** — sl4n's strategy-enum model predates the canonical `MaskSpec`;
       it does NOT run the shared 17-case `mask-parity-cases.json` that JS/Python/Rust/JVM assert.
       Migrating to `MaskSpec` would put the whole family on one correctness contract.
+
+      **Done (2026-12-04, unreleased): sl4n speaks `MaskSpec`.** Asked by the user so that a rule
+      from configuration can describe its own mask with no code (`Custom` from configuration only
+      ran `FullMask`). `MaskSpec` + `MaskScope` (public, bindable, AOT-checked), interpreted by
+      `MaskSpecs.Apply` — SyntropyLog's `applyMask`, code points counted; the family fixture runs
+      here byte for byte, its SHA-256 pinned (`MaskSpecTests`). `MaskingRuleConfig.Spec` and
+      `new MaskingRule(regex, spec)` (copied). The user's decisions, all SyntropyLog's behavior: a
+      `spec` wins over the `strategy`; a name inside it that is not a field is ignored; `Custom`
+      from configuration without a `spec` still runs `FullMask`; and **the strategies are the
+      family's presets** (`Email` → `j***@`, `LastFour` digits only) — an emitted-output change,
+      tabled in the CHANGELOG's *Migrating* and pinned by test. Instead of one function per
+      strategy there is now one interpreter, as in the family.
+
+- [x] **A `spec` from configuration is read as written** (follows the item above; waited for PR #22,
+      whose validator it extends). The binder parses `"scope"` as `Enum.Parse` does: `"1"` and
+      `"All, Digits"` bind as `Digits`. A negative `unmaskStart`/`unmaskEnd` is clamped to 0 and an
+      empty `maskChar` drops the masked characters — neither shows more, but neither does what was
+      written. And `"spec": {}` reaches the rule as no spec (an empty section does not bind), so the
+      `strategy` runs, where in JS an empty spec masks every character (found by the review). Planned:
+      `Sl4nConfigurationValidator` rejects them at start (`OptionsValidationException`), as #22 does
+      for `strategy`. Unknown names inside the spec stay ignored (the user's decision, as in
+      SyntropyLog).
+
+      **Done (2026-12-04, unreleased, same PR as the item above, after #22 merged).**
+      `Sl4nConfigurationValidator.SpecFieldsNotAsWritten` rejects, on the text as written, a
+      `scope` that is not one name (or has entries under it), a negative count and an empty
+      `maskChar`. `"spec": {}` follows SyntropyLog instead of being rejected — the user chose JS's
+      behavior at every other spec boundary: `RulesWithAnEmptySpec` (pure) finds those rules and a
+      `PostConfigure` in `AddSl4n(IConfiguration)` gives them an empty `MaskSpec`.
+      `MaskSpecAsWrittenTests`: 9 seen red first. The AOT smoke checks `"scope": "1"`.
+      The second review found two more, fixed here with their tests seen red: the empty spec landed
+      on the wrong rule when rules had been added in code first (the binder APPENDS the configured
+      ones) — `AddSl4n(IConfiguration)` now binds in its own `Configure` step, counting the rules
+      already there, and registers the reload token itself (pinned by a reload test, checked by
+      mutation); and a known field written as a list (`"redact": [true]` bound as `false`) or a spec
+      written as a single value were dropped with no word — rejected at start.
 
 - [x] **Perf: per-key-name decision cache in masking** — DONE 2026-07-11 (family fix, found by
       the Java port's JMH suite; Java 4,497→1,187 ns/op, JS 442→183, Python 5,576→1,697, all
@@ -491,4 +646,3 @@ source, cited) or `empírico` (a test in this repo) — say which, in the commit
 
 | Claim | Where the `TODO: validar` lives | How it would be validated |
 | :--- | :--- | :--- |
-| The configuration binding source generator (`EnableConfigurationBindingGenerator`) can bind `Sl4nConfig` — its nested dictionaries and sets — making `AddSl4n(IConfiguration)` AOT-safe | `PARITY-ROADMAP.md`, item «`AddSl4n(IConfiguration)` is not usable under Native AOT» | Enable the generator, drop the `Requires*` attributes, and bind a full `appsettings.json` inside `tests/sl4n.AotSmoke` (published and executed) |

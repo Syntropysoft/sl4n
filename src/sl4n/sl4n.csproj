@@ -12,11 +12,15 @@
     <LangVersion>latest</LangVersion>
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- AddSl4n(IConfiguration) binds Sl4nConfig with the configuration binding source generator:
+         the Configure<Sl4nConfig>(IConfiguration) call is replaced at compile time by generated
+         code, so there is no reflection left to annotate and the overload is Native AOT safe. -->
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
 
     <!-- Package identity -->
     <PackageId>sl4n</PackageId>
-    <Version>1.3.0</Version>
-    <PackageReleaseNotes>1.3.0 - the default masking rules are SyntropyLog's: each term matches anywhere in the field name (RefreshToken, access_token and ClientSecret were going out in clear), and credentials come out as [REDACTED] without their length. Custom rules now run before the defaults. Inbound context values over ContextConfig.MaxInboundLength (128) are discarded. More fields are masked: see CHANGELOG.md, Migrating.</PackageReleaseNotes>
+    <Version>1.4.0</Version>
+    <PackageReleaseNotes>1.4.0 - masking rules can carry a MaskSpec, SyntropyLog's declarative primitive, from configuration with no code ({ &quot;pattern&quot;: &quot;^cuit$&quot;, &quot;spec&quot;: { &quot;scope&quot;: &quot;digits&quot;, &quot;unmaskStart&quot;: 2, &quot;unmaskEnd&quot;: 1 } }). Email and LastFour now emit the family's presets (j***@example.com; only the digits masked). AddSl4n(IConfiguration) is Native AOT safe. Configuration is read as written: a strategy, spec or matrix level that was being misread or ignored now fails at start. Masked output changes: see CHANGELOG.md, Migrating.</PackageReleaseNotes>
     <Authors>Syntropy</Authors>
     <Company>Syntropy</Company>
     <Product>sl4n</Product>
@@ -33,6 +37,14 @@
     <RepositoryType>git</RepositoryType>
 
     <!-- Symbols -->
+    <!-- Package validation: `dotnet pack` compares the public API against the last published
+         package and fails on a breaking change (CP0001 type removed, CP0002 member removed, …).
+         Additions pass. Move the baseline to each version once it is on nuget.org; a deliberate
+         break goes in CompatibilitySuppressions.xml (pack with -p:ApiCompatGenerateSuppressionFile=true)
+         together with the major bump. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.3.0</PackageValidationBaselineVersion>
+
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
@@ -59,6 +71,7 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="8.0.2" />
   </ItemGroup>
 
 </Project>

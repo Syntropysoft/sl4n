@@ -52,6 +52,10 @@ public sealed class MaskingEngine
     /// </summary>
     /// <param name="config">The masking section.</param>
     /// <param name="onMaskingError">Overrides <see cref="MaskingConfig.OnMaskingError"/> when supplied.</param>
+    /// <exception cref="Sl4nConfigurationException">A rule's strategy is not a member of
+    /// <see cref="MaskingStrategy"/> — a cast in code. From <c>AddSl4n(IConfiguration)</c> such a
+    /// value is rejected earlier, on the text as written. Raised where the services are built, at
+    /// host start, never from the logging path.</exception>
     public static MaskingEngine Create(MaskingConfig config, Action<Exception, string>? onMaskingError = null)
     {
         List<MaskingRule> rules = new();
@@ -60,17 +64,31 @@ public sealed class MaskingEngine
             ? TimeSpan.FromMilliseconds(config.RegexTimeoutMs)
             : Regex.InfiniteMatchTimeout;
 
-        foreach (MaskingRuleConfig rc in config.Rules)
+        for (int i = 0; i < config.Rules.Count; i++)
         {
+            MaskingRuleConfig rc = config.Rules[i];
             if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;
+
+            // An undefined strategy has no safe guess: until 1.3.0 it let the value through in clear.
+            if (!MaskingRule.IsKnown(rc.Strategy))
+                throw new Sl4nConfigurationException(
+                    $"Masking rule {i} (pattern '{rc.Pattern}') has strategy '{rc.Strategy}', which is not a " +
+                    $"{nameof(MaskingStrategy)}. Use one of: {MaskingRule.KnownNames}.");
+
+            // Runtime regex (no RegexOptions.Compiled → stays AOT-safe); timeout guards ReDoS.
+            Regex pattern = new(rc.Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout);
+
+            // An explicit spec wins over the strategy's preset, as in SyntropyLog.
+            if (rc.Spec is not null)
+            {
+                rules.Add(new MaskingRule(pattern, rc.Spec));
+                continue;
+            }
 
             // Custom cannot carry a function from config → fail-safe to FullMask (over-mask).
             MaskingStrategy strategy = rc.Strategy == MaskingStrategy.Custom
                 ? MaskingStrategy.FullMask
                 : rc.Strategy;
-
-            // Runtime regex (no RegexOptions.Compiled → stays AOT-safe); timeout guards ReDoS.
-            Regex pattern = new(rc.Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, timeout);
             rules.Add(new MaskingRule(pattern, strategy));
         }
 

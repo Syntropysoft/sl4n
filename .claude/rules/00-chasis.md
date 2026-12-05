@@ -46,9 +46,11 @@ de doc faltante es rojo en el build.
 ❌ NEVER dar por hecha una tarea porque "compila" — el smoke AOT es un paso aparte y es el que
 atrapa lo que el build no ve. ✅ ALWAYS si un gate no corrió, decirlo explícito — no fingir verde.
 
-El último gate corre contra **lo que se publica**. Hoy eso es a medias: el smoke AOT ejecuta un
-consumidor real con `PublishAot`, pero contra `src/sl4n` por `ProjectReference`, no contra el
-`.nupkg` empaquetado — ver los huecos del §5.1.
+El último gate corre contra **lo que se publica**. El smoke AOT ejecuta un consumidor real con
+`PublishAot` contra `src/sl4n` por `ProjectReference`; el smoke del paquete
+(`scripts/package-smoke.sh`, job `package-smoke` del CI) empaqueta los tres, los instala desde un
+feed local en `samples/sl4n.PackageTest` y ejecuta ese binario AOT. El segundo no corre en el
+`pre-push`: antes de un PR que toque los `.csproj` de `src/`, correrlo a mano.
 ❌ NEVER aceptar un test verde sobre el código fuente como prueba del binario AOT. ✅ ALWAYS el
 binario publicado y ejecutado — así se encontró que un cierre limpio del host crasheaba con
 `ObjectDisposedException` (comentario en `Sl4nTransportWorker.DisposeAsync`, 1.1.0).
@@ -102,6 +104,7 @@ cerrada — con la regla de maduración: NO todo se guarda.
 - [ ] dotnet build sl4n.slnx -c Release .................... verde, cero advertencias
 - [ ] dotnet test tests/sl4n.Tests/sl4n.Tests.csproj -c Release  verde
 - [ ] smoke AOT: publish + ejecutar el binario ............. verde (lo corre .githooks/pre-push)
+- [ ] scripts/package-smoke.sh ............................. verde (los `.nupkg` instalados y ejecutados con AOT; lo corre el CI)
 - [ ] node scripts/chasis-check.mjs ........................ verde (protege `.claude/` y `.githooks/`)
 - [ ] node scripts/contexto-check.mjs ...................... verde (esta regla no cita nada que el repo no tenga)
 - [ ] specs viejos revisados: ningún test pasa en verde mintiendo sobre el comportamiento real
@@ -120,16 +123,17 @@ decisión; uno sin escribir es un verde que miente.
 
 | Capa | Gate que la mira |
 | :--- | :--- |
-| `src/` y `tests/` | CI (`ci.yml`): build, tests y smoke AOT en linux-x64 · `.githooks/pre-commit`: build y tests · `.githooks/pre-push`: build, tests y smoke AOT |
-| `benchmarks/` | se compila con la solución; `benchmarks.yml` corre en push a `main`, informativo, nada lo compara contra una línea base |
+| `src/` y `tests/` | CI (`ci.yml`): build, tests y smoke AOT en linux-x64 · pack con validación de paquete (`EnablePackageValidation`): un cambio que rompe la API contra `PackageValidationBaselineVersion` es rojo, y `scripts/package-validation-canary.sh` prueba que puede serlo · advisories High/Critical de NuGet en toda la solución, transitivos incluidos (`dotnet list package --vulnerable`) · `.githooks/pre-commit`: build y tests · `.githooks/pre-push`: build, tests y smoke AOT |
+| `benchmarks/` | se compila con la solución; el paso de advisories del CI lo cubre igual que a `src/`; `benchmarks.yml` corre en push a `main`, informativo, nada lo compara contra una línea base |
 | `.claude/`, `.githooks/` y `scripts/` | CI (job `chasis`): `node scripts/chasis-check.mjs`, `node scripts/contexto-check.mjs` y los specs de los dos y de las redes del `pre-commit` · `.githooks/pre-commit`: las redes del kit (`.githooks/chasis-pre-commit`, invocadas, no copiadas) · `.githooks/pre-push`: los dos checks sobre todo el árbol (`gate_chasis` en `.githooks/_gate.sh`) |
 | `README.md`, `llms.txt`, `CHANGELOG.md`, `PARITY-ROADMAP.md` | nada |
-| los `.nupkg` | `publish.yml` los empaqueta con el tag `v*`; nada los instala |
+| los `.nupkg` | CI (job `package-smoke`): `scripts/package-smoke.sh` los empaqueta, los instala desde un feed local en un consumidor limpio y ejecuta su binario AOT · `publish.yml` los empaqueta con el tag `v*` y los sube |
 
-- **Huecos (2026-12-04):** nada instala el `.nupkg` empaquetado en un proyecto limpio —
-  `samples/sl4n.PackageTest` existe pero está fijado a la 1.0.0 y ningún gate lo corre · nada
-  detecta un cambio de la superficie pública (no hay snapshot de API ni validación de paquete): el
-  bump se decide leyendo · nada chequea que `llms.txt` y el README digan lo que el código hace ·
+- **Huecos (2026-12-04):** el smoke del paquete no corre en `publish.yml`: lo que sube el tag
+  es un pack aparte, verificado solo por el CI del commit que el tag marca · la validación de
+  paquete ve solo lo que rompe contra la baseline: si un cambio es aditivo (minor) o interno
+  (patch) se decide leyendo, y la baseline se mueve a mano a cada versión publicada · nada
+  chequea que `llms.txt` y el README digan lo que el código hace ·
   `docs/` está en el `.gitignore` · `gate_chasis` (los checks del `pre-push`) es del repo y no tiene
   spec: si dejara de traducir el código 1 a bloqueo, nada lo diría.
 - **El hook se cablea por máquina:** `git config core.hooksPath .githooks` no viaja en el clon, y

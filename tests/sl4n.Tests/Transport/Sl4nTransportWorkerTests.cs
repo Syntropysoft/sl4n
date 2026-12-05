@@ -98,7 +98,7 @@ public sealed class Sl4nTransportWorkerTests
         await worker.StopAsync(CancellationToken.None);
 
         Dictionary<string, object?> entry = transport.Entries.Single();
-        entry["Email"].Should().Be("j**n@example.com");
+        entry["Email"].Should().Be("j***@example.com");
         entry.Should().NotContainKey("{OriginalFormat}");
     }
 

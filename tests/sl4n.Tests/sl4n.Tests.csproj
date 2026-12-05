@@ -19,12 +19,23 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Transitive pins: the versions these packages bring in carry High advisories, and the CI
+         fails on any (ci.yml, "Vulnerable packages"). System.Text.Json 8.0.0 comes through
+         Microsoft.AspNetCore.Mvc.Testing; System.Net.Http and System.Text.RegularExpressions 4.3.0
+         through xunit → NETStandard.Library 1.6.1. Drop a pin once its parent brings a fixed one. -->
+    <PackageReference Include="System.Net.Http" Version="4.3.4" />
+    <PackageReference Include="System.Text.Json" Version="8.0.6" />
+    <PackageReference Include="System.Text.RegularExpressions" Version="4.3.1" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- The masking parity spec, generated from SyntropyLog (scripts/masking-parity-fixture.cjs). -->
     <None Include="Masking\syntropylog-default-masking.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Masking\mask-parity-cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
