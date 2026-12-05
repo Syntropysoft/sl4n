@@ -38,7 +38,7 @@ Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, A
   with `oneOf` (exact) and requires it. sl4n accepts `"redact"` for `Redact`, since .NET
   configuration keys are case-insensitive and any case still names one strategy, and a rule
   with no `strategy` runs `FullMask` (over-masks; documented on `MaskingRuleConfig`). Everything
-  else matches: one name or the host does not start (2026-12-04, PR #21).
+  else matches: one name or the host does not start (2026-12-04, PR #22).
 
 ---
 
