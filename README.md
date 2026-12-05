@@ -17,6 +17,24 @@ NativeAOT-compatible.
 
 ---
 
+## What's new in 1.4.0
+
+Masking speaks the family's language, and configuration means what it says. **Two strategies change
+their output, and a configuration that was being misread now stops the start** — see *Migrating* in
+[CHANGELOG.md](./CHANGELOG.md).
+
+- **A rule describes its own mask, as data.** `MaskSpec`, SyntropyLog's primitive, from
+  `appsettings.json` with no code: `{ "pattern": "^cuit$", "spec": { "scope": "digits",
+  "unmaskStart": 2, "unmaskEnd": 1 } }` turns `20-12345678-9` into `20-********-9`. The family's
+  shared fixture runs here case for case. [→](#masking)
+- **`Email` and `LastFour` are the family's presets.** `john@example.com` → `j***@example.com`;
+  `LastFour` masks only the digits, so `4111-1111-1111-1234` → `****-****-****-1234`.
+- **`AddSl4n(IConfiguration)` is Native AOT safe.** Bound by the source generator; no more
+  IL2026/IL3050 under trim warnings as errors. [→](#aot-compatibility)
+- **Configuration is read as written.** A strategy that is not exactly one name, a `spec` field
+  that is not what it says, a value that does not convert, a `loggingMatrix` level that is not an
+  array: each one fails at start, naming the key, instead of masking something else or nothing.
+
 ## What's new in 1.3.0
 
 The default masking rules are now SyntropyLog's. **More fields are masked**, and credentials change
@@ -30,42 +48,6 @@ how they come out — see *Migrating* in [CHANGELOG.md](./CHANGELOG.md).
 - **Your rule wins.** Custom masking rules are evaluated before the built-in ones.
 - **An inbound id can't inflate your logs.** A context header longer than
   `ContextConfig.MaxInboundLength` (128) is discarded, and regenerated if it is in `autoGenerate`.
-
-## What's new in 1.2.0
-
-A fix release with two new counters. Nothing existing changes shape. Full detail in
-[CHANGELOG.md](./CHANGELOG.md).
-
-- **An ASP.NET request no longer stops your logging.** The "Request finished" log reads the
-  request's `HttpContext` when enumerated; 1.1.0 read it on the background worker, after the context
-  was recycled, and the exception ended the worker for the life of the process. The state is now
-  copied on the logging thread, and no entry can end the worker. [→](#reliability--observability)
-- **Logging never throws to the caller**, now also when the formatter, the state or your
-  `OnLogFailure` hook throws.
-- **Drops are counted.** `Sl4nStatsSnapshot.ChannelDrops` counts what the bounded channel discarded
-  under pressure (it used to drop silently); `FailedEntries` counts entries that failed while read or
-  built.
-- **The cost:** one allocation more per log call that carries state — measured in
-  [Performance](#performance).
-
-## What's new in 1.1.0
-
-Additive — nothing existing changes shape.
-
-- **One sink can receive the truth.** Masking runs before the transport loop, so every sink used to
-  get the same redacted entry — right for consoles, wrong for the audit ledger, where
-  `j***@example.com` proves nothing. Register a sink under `Sl4nTransportKeys.Unmasked` with plain
-  keyed DI and it gets the values as they arrived. [→](#one-sink-that-needs-the-truth)
-- **`retentionUntil`**, the compliance window materialised at write time, so a purge is an indexable
-  range scan. `RetentionPolicy` gained `Months` and `Years` — and the arithmetic rounds **long**,
-  because .NET's own `AddMonths` would end every edge-case window up to three days early.
-  [→](#retentionuntil--the-window-materialised)
-- **Resolve a policy without a logger**, so a domain write path that stores the retention class in
-  its own column gets the same answer the log line carries. [→](#resolving-a-policy-outside-the-logger)
-- Zero build warnings, enforced: the published projects compile with `TreatWarningsAsErrors`.
-
-**From 1.0.5**, if you are further behind: the log message no longer leaks interpolated PII, and the
-double-dispose crash on clean host shutdown is fixed. Those two make **1.0.4 worth skipping**.
 
 ---
 

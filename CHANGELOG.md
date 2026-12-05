@@ -6,13 +6,15 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
-Next version: **minor (1.4.0)**. Nothing public is removed or changes signature: an overload
-becomes usable under Native AOT (attributes removed), `MaskSpec` and its members are added, and
-`sl4n` gains a dependency floor (`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). Two kinds of
-behavior change, both in *Migrating*: a configuration, or a rule built in code, that was already
-wrong and was being ignored, misread or let through in clear now fails at start; and the `Email`
-and `LastFour` strategies now emit the family's presets — what a masked value looks like changes,
-as the default rules' output did in 1.3.0.
+## [1.4.0] — 2026-12-04
+
+Minor: nothing public is removed or changes signature. An overload becomes usable under Native
+AOT (attributes removed), `MaskSpec` and its members are added, and `sl4n` gains a dependency floor
+(`Microsoft.Extensions.Configuration.Binder` ≥ 8.0.2). **Two kinds of behavior change, both in
+*Migrating*:** a configuration, or a rule built in code, that was already wrong and was being
+ignored, misread or let through in clear now fails at start; and the `Email` and `LastFour`
+strategies now emit the family's presets — what a masked value looks like changes, as the default
+rules' output did in 1.3.0.
 
 ### Added
 
@@ -139,7 +141,6 @@ as the default rules' output did in 1.3.0.
 - **`new MaskingRule(regex, MaskingStrategy.Custom)` with no function** masks every character, as
   SyntropyLog does. It used to return `[REDACTED]` through `OnMaskingError`
   (a `NullReferenceException`); pass the function, or a `MaskSpec`.
-
 - If the host now fails at start with `Failed to convert configuration value at 'sl4n:…'`, that
   entry of your configuration was being ignored: fix the value the message names.
 - If it fails with `sl4n:loggingMatrix:<level> must be an array of field names`, write that level
@@ -349,6 +350,7 @@ honest.
   and the logger call gets *faster*, so a pipeline regression could show up as a benchmark win.
   The new benchmark times `Build()` over one event with no channel and no transports.
 
+[1.4.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.1.0
