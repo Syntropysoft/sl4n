@@ -71,5 +71,20 @@ public sealed class MaskingRule
         MaskingStrategy.FullMask or MaskingStrategy.Email or MaskingStrategy.LastFour
         or MaskingStrategy.Custom or MaskingStrategy.Redact;
 
-    internal const string KnownNames = "FullMask, Email, LastFour, Custom, Redact";
+    /// <summary>The strategies' names, in the enum's order. <c>nameof</c>, not reflection.</summary>
+    internal static readonly string[] KnownNameList =
+    [
+        nameof(MaskingStrategy.FullMask), nameof(MaskingStrategy.Email), nameof(MaskingStrategy.LastFour),
+        nameof(MaskingStrategy.Custom), nameof(MaskingStrategy.Redact),
+    ];
+
+    internal static readonly string KnownNames = string.Join(", ", KnownNameList);
+
+    /// <summary>
+    /// Whether <paramref name="text"/> is exactly one strategy's name, in any case. A number, a
+    /// comma list or padding is not, though <c>Enum.Parse</c> — and so both configuration binders —
+    /// would turn it into some strategy.
+    /// </summary>
+    internal static bool IsOneName(string text) =>
+        Array.Exists(KnownNameList, name => string.Equals(name, text, StringComparison.OrdinalIgnoreCase));
 }

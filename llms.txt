@@ -27,9 +27,10 @@ services.AddSl4n(cfg => cfg.Masking.EnableDefaultRules = true);
 // A value that does not convert — inside a rule or a policy too — throws InvalidOperationException
 // when the options are first read, at host start; a loggingMatrix level that is not an array
 // ("error": "*", "error": []) throws OptionsValidationException. Levels are arrays: ["*"].
-// A masking rule whose strategy is not a MaskingStrategy ("99", "Redact, LastFour") throws
-// Sl4nConfigurationException at host start; so does new MaskingRule(…, (MaskingStrategy)99)
-// (ArgumentOutOfRangeException). Strategies: FullMask, Email, LastFour, Custom, Redact.
+// A masking rule's strategy is exactly one name, any case: FullMask, Email, LastFour, Custom,
+// Redact. A number ("4"), a comma list ("FullMask, Email") or an array throws
+// OptionsValidationException at host start. In code, a cast outside the enum throws Sl4nConfigurationException (MaskingConfig)
+// or ArgumentOutOfRangeException (new MaskingRule(…, (MaskingStrategy)99)).
 services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
 ```
 
@@ -278,7 +279,7 @@ shallow: a value that is itself a live object is still that object.
 
 | Type | Thrown when |
 |---|---|
-| `Sl4nConfigurationException` | a retention policy declares more than one unit, or a masking rule's strategy is not a `MaskingStrategy`. At service construction — startup, never the log path |
+| `Sl4nConfigurationException` | a retention policy declares more than one unit, or a masking rule built in code casts a strategy outside the enum. At service construction — startup, never the log path |
 | `RetentionPolicyNotFoundException` | `Resolve`/`Until` with an unregistered name. Carries `PolicyName` and sorted `AvailablePolicies` |
 
 Nothing else in the library throws. A failure on the logging path is isolated, counted and hooked.

@@ -1,9 +1,5 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using FluentAssertions;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace Sl4n.Tests;
@@ -13,7 +9,8 @@ namespace Sl4n.Tests;
 /// default arm and return the value as it came — in clear. Both configuration binders produce one:
 /// <c>"strategy": "99"</c> binds as <c>(MaskingStrategy)99</c> and <c>"Redact, LastFour"</c> as
 /// <c>(MaskingStrategy)6</c>. Since 1.3.0 custom rules run before the defaults, so such a rule for
-/// <c>password</c> also beat the default <c>[REDACTED]</c>. Decided (2026-12-04): it fails at startup.
+/// <c>password</c> also beat the default <c>[REDACTED]</c>. Decided (2026-12-04): it fails at startup. From configuration it is caught earlier, on the
+/// text as written: <see cref="MaskingStrategyAsWrittenTests"/>.
 /// </summary>
 public sealed class MaskingStrategyOutsideEnumTests
 {
@@ -32,26 +29,6 @@ public sealed class MaskingStrategyOutsideEnumTests
 
         create.Should().Throw<Sl4nConfigurationException>()
             .Which.Message.Should().Contain("^password$").And.Contain("99").And.Contain("Redact");
-    }
-
-    [Theory]
-    [InlineData("99")]
-    [InlineData("Redact, LastFour")]
-    public void A_strategy_outside_the_enum_in_appsettings_stops_the_host_from_starting(string strategy)
-    {
-        string json = $$"""{ "sl4n": { "masking": { "rules": [ { "pattern": "^password$", "strategy": "{{strategy}}" } ] } } }""";
-        IConfiguration configuration = new ConfigurationBuilder()
-            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)))
-            .Build();
-        ServiceCollection services = new();
-        services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
-        using ServiceProvider provider = services.BuildServiceProvider();
-
-        // What the host does when it starts: resolve the hosted services (the transport worker,
-        // which owns the masking engine).
-        Action start = () => provider.GetServices<IHostedService>().ToList();
-
-        start.Should().Throw<Sl4nConfigurationException>();
     }
 
     [Fact]

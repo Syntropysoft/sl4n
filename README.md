@@ -285,6 +285,14 @@ The second rule overrides the default for phones: `1155554444` comes out `******
 `******4444`. `FullMask` writes one asterisk per character; use `Redact` when the length itself
 must not show.
 
+`strategy` is **exactly one name**, in any case: `FullMask`, `Email`, `LastFour`, `Custom` or
+`Redact`. Anything else stops the host at start with an error naming the key and what was written:
+a number (`"4"`), a comma list (`"FullMask, Email"`), an array, or an environment variable laid
+over the name (`sl4n__masking__rules__0__strategy__0`). .NET would turn each of those into some
+other strategy without a word, so the rule would not do what it says. A rule with no `strategy`
+uses `FullMask`. `Custom` needs a function, which configuration cannot carry: from configuration
+it runs `FullMask` — to describe a mask of your own there, use a `spec` (below).
+
 ```csharp
 cfg.Masking.Rules.Add(new MaskingRuleConfig
 {
@@ -314,8 +322,6 @@ in every port of the family, pinned by a shared fixture.
 A `spec` wins over the rule's `strategy`, and a name inside it that is not one of these is ignored —
 both as in SyntropyLog. It does what it declares, also when that shows the whole value: `unmaskEnd: 4`
 leaves `"12"` as `12`. In code: `new MaskingRule(regex, new MaskSpec { Scope = MaskScope.Digits, UnmaskEnd = 4 })`.
-`"strategy": "Custom"` needs a function, which configuration cannot carry: from configuration,
-without a `spec`, it runs `FullMask`.
 
 Guarantees:
 

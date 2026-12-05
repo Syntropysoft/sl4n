@@ -72,6 +72,14 @@ as the default rules' output did in 1.3.0.
   `MaskingEngine.Create` throws `Sl4nConfigurationException` naming the rule's index, pattern and
   strategy, and the `MaskingRule` constructor throws `ArgumentOutOfRangeException` for a cast built
   in code. Raised where the services are built, never from the logging path.
+- **A masking strategy in configuration means exactly what is written.** Both binders parse it as
+  `Enum.Parse` does, so a number or a comma list became some other strategy with no word:
+  `"FullMask, Email"` bound as `Email` (a password came out as `h*****2@example.com`), `"4"` as
+  `Redact`; an array (`["Redact"]`) or `sl4n__masking__rules__0__strategy__0` laid over a name
+  bound as no strategy and ran `FullMask`. `AddSl4n(IConfiguration)` now accepts exactly one
+  strategy name, in any case, as the Node reference does (`oneOf(Object.values(MaskingStrategy))`);
+  anything else stops the host with `OptionsValidationException` naming the key and the value as
+  written. A rule with no strategy keeps the default, `FullMask`.
 
 ### Changed — internal
 
@@ -132,9 +140,12 @@ as the default rules' output did in 1.3.0.
   entry of your configuration was being ignored: fix the value the message names.
 - If it fails with `sl4n:loggingMatrix:<level> must be an array of field names`, write that level
   as an array: `"error": ["*"]`, or `sl4n__loggingMatrix__error__0=*` in the environment.
+- If it fails with `sl4n:masking:rules:N:strategy is '…', which is not one MaskingStrategy name`,
+  write exactly one name: `FullMask`, `Email`, `LastFour`, `Custom` or `Redact`. A number (`"4"`),
+  a comma list (`"FullMask, Email"`) or an array used to run a different strategy from the one
+  written; the numbers were `0` FullMask, `1` Email, `2` LastFour, `3` Custom, `4` Redact.
 - If it fails with `Masking rule N (pattern '…') has strategy '…', which is not a MaskingStrategy`,
-  that rule was letting its field through in clear: use one of `FullMask`, `Email`, `LastFour`,
-  `Custom`, `Redact`.
+  a `MaskingConfig` built in code carries a cast outside the enum: use one of the names above.
 - With `IOptionsMonitor<Sl4nConfig>` and a configuration that reloads, a bad value now makes the
   reload throw where the bad entry used to be dropped; it already did for a bad scalar.
 
