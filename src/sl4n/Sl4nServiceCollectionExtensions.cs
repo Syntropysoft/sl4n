@@ -30,6 +30,14 @@ public static class Sl4nServiceCollectionExtensions
         IConfiguration configuration)
     {
         services.Configure<Sl4nConfig>(configuration);
+        // "spec": {} is a spec in SyntropyLog (every character masked), but an empty section does
+        // not bind: give those rules their empty spec.
+        services.PostConfigure<Sl4nConfig>(config =>
+        {
+            foreach (int position in Sl4nConfigurationValidator.RulesWithAnEmptySpec(configuration))
+                if (position < config.Masking.Rules.Count)
+                    config.Masking.Rules[position].Spec ??= new MaskSpec();
+        });
         services.AddSingleton<IValidateOptions<Sl4nConfig>>(new Sl4nConfigurationValidator(configuration));
         return services.AddSl4nCore();
     }

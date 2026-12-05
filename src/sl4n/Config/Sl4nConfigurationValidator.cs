@@ -26,6 +26,7 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
             $"{s.Path} is '{s.Value}', which is not one {nameof(MaskingStrategy)} name. Write exactly one " +
             $"of: {MaskingRule.KnownNames}. A number or a comma list would run a strategy other than the " +
             "one written."));
+        failures.AddRange(SpecFieldsNotAsWritten(_section).Select(f => $"{f.Path} is {f.Written}: {f.Problem}"));
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
@@ -60,9 +61,7 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
     internal static IReadOnlyList<(string Path, string Value)> StrategiesThatAreNotOneName(IConfiguration section)
     {
         List<(string Path, string Value)> invalid = new();
-        IConfigurationSection? rules = Child(Child(section, nameof(Sl4nConfig.Masking)), nameof(MaskingConfig.Rules));
-        if (rules is null) return invalid;
-        foreach (IConfigurationSection rule in rules.GetChildren())
+        foreach (IConfigurationSection rule in Rules(section))
         {
             IConfigurationSection? strategy = Child(rule, nameof(MaskingRuleConfig.Strategy));
             if (strategy is null) continue;
@@ -81,6 +80,74 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
         }
         return invalid;
     }
+
+    /// <summary>
+    /// The fields of a rule's <c>spec</c> that would not run as written. <c>scope</c> is parsed as
+    /// <c>Enum.Parse</c> does (<c>"1"</c> and <c>"All, Digits"</c> bind as <c>Digits</c>), so it must
+    /// be exactly one name, in any case; a negative count would be read as zero; an empty
+    /// <c>maskChar</c> would drop the masked characters. A name that is not a field is not checked:
+    /// it is ignored, as in SyntropyLog (decided 2026-12-04).
+    /// </summary>
+    internal static IReadOnlyList<(string Path, string Written, string Problem)> SpecFieldsNotAsWritten(IConfiguration section)
+    {
+        List<(string Path, string Written, string Problem)> invalid = new();
+        foreach (IConfigurationSection rule in Rules(section))
+        {
+            IConfigurationSection? spec = Child(rule, nameof(MaskingRuleConfig.Spec));
+            if (spec is null) continue;
+
+            IConfigurationSection? scope = Child(spec, nameof(MaskSpec.Scope));
+            if (scope is not null && ScopeNotOneName(scope) is { } written)
+                invalid.Add((scope.Path, written, "write exactly one of: All, Digits."));
+
+            foreach (string count in new[] { nameof(MaskSpec.UnmaskStart), nameof(MaskSpec.UnmaskEnd) })
+            {
+                IConfigurationSection? field = Child(spec, count);
+                if (field?.Value is { } text
+                    && int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int n)
+                    && n < 0)
+                    invalid.Add((field.Path, $"'{text}'", "a count of characters to keep cannot be negative."));
+            }
+
+            IConfigurationSection? maskChar = Child(spec, nameof(MaskSpec.MaskChar));
+            if (maskChar?.Value is "")
+                invalid.Add((maskChar.Path, "''", "an empty mask character would drop the masked characters; leave it out for '*'."));
+        }
+        return invalid;
+    }
+
+    // What was written under "scope" when it is not exactly one name, or null when it is (or empty).
+    private static string? ScopeNotOneName(IConfigurationSection scope)
+    {
+        IConfigurationSection[] entries = scope.GetChildren().ToArray();
+        if (entries.Length > 0) return "[" + string.Join(", ", entries.Select(e => e.Value)) + "]";
+        if (scope.Value is null) return null;
+        bool oneName = string.Equals(scope.Value, nameof(MaskScope.All), StringComparison.OrdinalIgnoreCase)
+            || string.Equals(scope.Value, nameof(MaskScope.Digits), StringComparison.OrdinalIgnoreCase);
+        return oneName ? null : $"'{scope.Value}'";
+    }
+
+    /// <summary>
+    /// Positions, in the bound <see cref="MaskingConfig.Rules"/>, of the rules whose <c>spec</c> is
+    /// written empty (<c>"spec": {}</c>). In SyntropyLog an empty spec is a spec — every character
+    /// masked, the rule's strategy ignored — but an empty section does not bind, so the rule would
+    /// run its strategy. The binder adds the rules in the order of the section's children.
+    /// </summary>
+    internal static IReadOnlyList<int> RulesWithAnEmptySpec(IConfiguration section)
+    {
+        List<int> positions = new();
+        int position = 0;
+        foreach (IConfigurationSection rule in Rules(section))
+        {
+            IConfigurationSection? spec = Child(rule, nameof(MaskingRuleConfig.Spec));
+            if (spec is not null && spec.Value is null && !spec.GetChildren().Any()) positions.Add(position);
+            position++;
+        }
+        return positions;
+    }
+
+    private static IEnumerable<IConfigurationSection> Rules(IConfiguration section) =>
+        Child(Child(section, nameof(Sl4nConfig.Masking)), nameof(MaskingConfig.Rules))?.GetChildren() ?? [];
 
     // Found among the children, not with GetSection: the path then carries each key as the user
     // wrote it, and the error message points at their own text.

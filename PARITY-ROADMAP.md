@@ -496,7 +496,7 @@ listed here so they live in the roadmap like everything else:
       tabled in the CHANGELOG's *Migrating* and pinned by test. Instead of one function per
       strategy there is now one interpreter, as in the family.
 
-- [ ] **A `spec` from configuration is read as written** (follows the item above; waits for PR #22,
+- [x] **A `spec` from configuration is read as written** (follows the item above; waited for PR #22,
       whose validator it extends). The binder parses `"scope"` as `Enum.Parse` does: `"1"` and
       `"All, Digits"` bind as `Digits`. A negative `unmaskStart`/`unmaskEnd` is clamped to 0 and an
       empty `maskChar` drops the masked characters — neither shows more, but neither does what was
@@ -505,6 +505,14 @@ listed here so they live in the roadmap like everything else:
       `Sl4nConfigurationValidator` rejects them at start (`OptionsValidationException`), as #22 does
       for `strategy`. Unknown names inside the spec stay ignored (the user's decision, as in
       SyntropyLog).
+
+      **Done (2026-12-04, unreleased, same PR as the item above, after #22 merged).**
+      `Sl4nConfigurationValidator.SpecFieldsNotAsWritten` rejects, on the text as written, a
+      `scope` that is not one name (or has entries under it), a negative count and an empty
+      `maskChar`. `"spec": {}` follows SyntropyLog instead of being rejected — the user chose JS's
+      behavior at every other spec boundary: `RulesWithAnEmptySpec` (pure) finds those rules and a
+      `PostConfigure` in `AddSl4n(IConfiguration)` gives them an empty `MaskSpec`.
+      `MaskSpecAsWrittenTests`: 9 seen red first. The AOT smoke checks `"scope": "1"`.
 
 - [x] **Perf: per-key-name decision cache in masking** — DONE 2026-07-11 (family fix, found by
       the Java port's JMH suite; Java 4,497→1,187 ns/op, JS 442→183, Python 5,576→1,697, all

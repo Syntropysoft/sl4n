@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Sl4n.Tests;
@@ -215,5 +216,68 @@ public sealed class MaskSpecTests
             """[ { "pattern": "^cuit$", "spec": { "scope": "digits", "unmaskEnd": 1 } } ]""");
 
         Mask(engine, "cuit", 20123456789L).Should().Be("[REDACTED]");
+    }
+}
+
+/// <summary>
+/// A <c>spec</c> from configuration is read as written, as a <c>strategy</c> is (PR #22): the
+/// binder parses <c>scope</c> as <c>Enum.Parse</c> does, so <c>"1"</c> or <c>"All, Digits"</c>
+/// became <c>Digits</c>; a negative count was read as zero and an empty <c>maskChar</c> dropped the
+/// masked characters. None of them showed more, but none did what was written: they stop the host.
+/// </summary>
+public sealed class MaskSpecAsWrittenTests
+{
+    private static ServiceProvider Build(string specJson)
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(
+                $$"""{ "sl4n": { "masking": { "enableDefaultRules": false, "rules": [ { "pattern": "^cuit$", "strategy": "LastFour", "spec": {{specJson}} } ] } } }""")))
+            .Build();
+        ServiceCollection services = new();
+        services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
+        return services.BuildServiceProvider();
+    }
+
+    private static object? Mask(ServiceProvider provider, string value) =>
+        provider.GetRequiredService<MaskingEngine>()
+            .Apply(new[] { KeyValuePair.Create("cuit", (object?)value) }).Single().Value;
+
+    [Theory]
+    [InlineData("""{ "scope": "1" }""", "scope", "'1'")]
+    [InlineData("""{ "scope": "All, Digits" }""", "scope", "'All, Digits'")]
+    [InlineData("""{ "scope": " digits " }""", "scope", "' digits '")]
+    [InlineData("""{ "scope": [ "digits" ] }""", "scope", "[digits]")]
+    [InlineData("""{ "unmaskStart": -1 }""", "unmaskStart", "'-1'")]
+    [InlineData("""{ "unmaskEnd": -4 }""", "unmaskEnd", "'-4'")]
+    [InlineData("""{ "maskChar": "" }""", "maskChar", "''")]
+    public void A_spec_field_that_cannot_run_as_written_stops_the_host(string spec, string field, string written)
+    {
+        using ServiceProvider provider = Build(spec);
+
+        Action start = () => provider.GetRequiredService<MaskingEngine>();
+
+        start.Should().Throw<OptionsValidationException>()
+            .Which.Message.Should().Contain($"sl4n:masking:rules:0:spec:{field}").And.Contain(written);
+    }
+
+    [Theory]
+    [InlineData("""{ "scope": "digits", "unmaskEnd": 1 }""")]
+    [InlineData("""{ "scope": "DIGITS", "unmaskEnd": 1 }""")]
+    [InlineData("""{ "scope": "Digits", "unmaskEnd": 1, "maskChar": "#" }""")]
+    public void A_scope_name_in_any_case_is_accepted(string spec)
+    {
+        using ServiceProvider provider = Build(spec);
+
+        Mask(provider, "20-12345678-9").As<string>().Should().EndWith("-9").And.NotContain("12345678");
+    }
+
+    [Fact]
+    public void An_empty_spec_masks_every_character_as_in_SyntropyLog()
+    {
+        // In JS an empty spec is a spec: every character masked, the strategy beside it ignored.
+        // An empty section does not bind, so without care LastFour would have run.
+        using ServiceProvider provider = Build("{}");
+
+        Mask(provider, "20-12345678-9").Should().Be("*************");
     }
 }

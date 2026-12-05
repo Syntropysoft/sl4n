@@ -157,6 +157,25 @@ await using (ServiceProvider undefinedStrategyProvider = undefinedStrategyServic
     catch (OptionsValidationException ex) when (ex.Message.Contains("sl4n:masking:rules:0:strategy")) { }
 }
 
+// A spec from configuration is read as written too: "scope": "1" would bind as Digits.
+ServiceCollection badScopeServices = new();
+badScopeServices.AddSl4n(new ConfigurationBuilder()
+    .AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["sl4n:masking:rules:0:pattern"]     = "^cuit$",
+        ["sl4n:masking:rules:0:spec:scope"]  = "1",
+    })
+    .Build().GetSection(Sl4nConfig.SectionName));
+await using (ServiceProvider badScopeProvider = badScopeServices.BuildServiceProvider())
+{
+    try
+    {
+        _ = badScopeProvider.GetServices<IHostedService>().ToList();
+        return Fail("a spec with scope \"1\" was accepted under AOT");
+    }
+    catch (OptionsValidationException ex) when (ex.Message.Contains("sl4n:masking:rules:0:spec:scope")) { }
+}
+
 Console.WriteLine("AOT smoke OK — masked console output verified:");
 Console.WriteLine(output.Trim());
 Console.WriteLine("AOT smoke OK — keyed audit sink received the unmasked truth:");

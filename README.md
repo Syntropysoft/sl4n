@@ -319,9 +319,11 @@ in every port of the family, pinned by a shared fixture.
 | `maskChar` | the mask character | `*` |
 | `preserveLength` | one mask character per masked one; `false` caps the run at 8 | `true` |
 
-A `spec` wins over the rule's `strategy`, and a name inside it that is not one of these is ignored —
-both as in SyntropyLog. It does what it declares, also when that shows the whole value: `unmaskEnd: 4`
-leaves `"12"` as `12`. In code: `new MaskingRule(regex, new MaskSpec { Scope = MaskScope.Digits, UnmaskEnd = 4 })`.
+A `spec` wins over the rule's `strategy`, a name inside it that is not one of these is ignored, and
+`"spec": {}` masks every character — all as in SyntropyLog. It does what it declares, also when
+that shows the whole value: `unmaskEnd: 4` leaves `"12"` as `12`. Its values are read as written,
+like `strategy`: a `scope` other than one name (`"1"`, `"All, Digits"`), a negative count or an
+empty `maskChar` stops the host at start, naming the key. In code: `new MaskingRule(regex, new MaskSpec { Scope = MaskScope.Digits, UnmaskEnd = 4 })`.
 
 Guarantees:
 

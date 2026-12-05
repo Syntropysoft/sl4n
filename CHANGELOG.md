@@ -23,9 +23,12 @@ as the default rules' output did in 1.3.0.
   `Scope` (`MaskScope.All`/`Digits`), `KeepAfter`, `MaskChar`, `PreserveLength`. It is
   interpreted as SyntropyLog's `applyMask`, characters counted by code point, and the family's
   fixture (`mask-parity-cases.json`, the 17 cases its TS, Rust, Python and Java ports assert) runs
-  here byte for byte. As in SyntropyLog, a `spec` wins over the rule's `strategy`, and a name
-  inside it that is not a field is ignored. Native AOT: bound by the source generator, checked by
-  the AOT smoke.
+  here byte for byte. As in SyntropyLog, a `spec` wins over the rule's `strategy`, a name inside
+  it that is not a field is ignored, and `"spec": {}` masks every character. Its values are read
+  as written, as `strategy` is: a `scope` that is not one name (`"1"` and `"All, Digits"` would
+  bind as `Digits`), a negative count or an empty `maskChar` stops the host at start with
+  `OptionsValidationException`. Native AOT: bound by the source generator, checked by the AOT
+  smoke.
 
 ### Changed
 
