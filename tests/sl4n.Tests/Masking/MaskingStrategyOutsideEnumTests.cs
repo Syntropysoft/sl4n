@@ -50,8 +50,10 @@ public sealed class MaskingStrategyOutsideEnumTests
             MaskingRule rule = new(new Regex("^secret$"), strategy, value => "custom-masked");
             MaskingEngine engine = new(new[] { rule });
 
-            Mask(engine, "secret", "hunter2@example.com").Should()
-                .NotBe("hunter2@example.com", $"strategy {strategy} must not emit the value as it came");
+            // Digits and an "@": every preset has something to mask in it. (LastFour leaves a value
+            // with four digits or fewer as it is — the family's preset, MaskSpecTests.)
+            Mask(engine, "secret", "hunter12345@example.com").Should()
+                .NotBe("hunter12345@example.com", $"strategy {strategy} must not emit the value as it came");
         }
     }
 

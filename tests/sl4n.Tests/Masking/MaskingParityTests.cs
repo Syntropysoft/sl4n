@@ -60,8 +60,10 @@ public sealed class MaskingParityTests
     {
         Value                      => "none",
         "[REDACTED]"               => "redact",
-        string s when s.EndsWith("0@x.io", StringComparison.Ordinal) && s.StartsWith('v') => "email",
-        string s when s.EndsWith("x.io", StringComparison.Ordinal) && s.StartsWith('*')   => "lastfour",
+        // The family's presets (MaskSpecTests): Email keeps the first character and the domain;
+        // LastFour masks the digits but the last four and keeps every other character.
+        "v***************@x.io"    => "email",
+        "v*lu*-******7890@x.io"    => "lastfour",
         _                          => $"unexpected: {masked}",
     };
 

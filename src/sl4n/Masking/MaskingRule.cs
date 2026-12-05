@@ -9,7 +9,7 @@ namespace Sl4n;
 public sealed class MaskingRule
 {
     private readonly Regex                _keyPattern;
-    private readonly MaskingStrategy      _strategy;
+    private readonly MaskSpec?            _spec;       // null only for Custom: its function decides
     private readonly Func<string, string>? _customMask;
 
     /// <summary>Builds a rule.</summary>
@@ -26,24 +26,41 @@ public sealed class MaskingRule
                 $"Not a {nameof(MaskingStrategy)}. Use one of: {KnownNames}.");
 
         _keyPattern = keyPattern;
-        _strategy   = strategy;
+        _spec       = PresetOf(strategy);
         _customMask = customMask;
     }
+
+    /// <summary>Builds a rule that masks with its own <see cref="MaskSpec"/>.</summary>
+    /// <param name="keyPattern">Matched against the field name.</param>
+    /// <param name="spec">How to mask a matching value. Copied: changing it afterwards does not change the rule.</param>
+    public MaskingRule(Regex keyPattern, MaskSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        _keyPattern = keyPattern;
+        _spec       = spec.Copy();
+    }
+
+    // The built-in strategies are the family's presets (SyntropyLog's strategyToSpec).
+    private static MaskSpec? PresetOf(MaskingStrategy strategy) => strategy switch
+    {
+        MaskingStrategy.FullMask => MaskSpecs.FullMask,
+        MaskingStrategy.Email    => MaskSpecs.Email,
+        MaskingStrategy.LastFour => MaskSpecs.LastFour,
+        MaskingStrategy.Redact   => MaskSpecs.Redact,
+        _                        => null, // Custom
+    };
 
     /// <summary>True when this rule governs <paramref name="key"/>.</summary>
     public bool Matches(string key) => _keyPattern.IsMatch(key);
 
-    /// <summary>Redacts <paramref name="value"/> according to this rule's strategy.</summary>
-    public string Apply(string value) => _strategy switch
+    /// <summary>Redacts <paramref name="value"/> according to this rule's strategy or spec.</summary>
+    public string Apply(string value)
     {
-        MaskingStrategy.Email    => MaskEmail(value),
-        MaskingStrategy.FullMask => new string('*', value.Length),
-        MaskingStrategy.LastFour => MaskLastFour(value),
-        MaskingStrategy.Custom   => _customMask!(value),
-        MaskingStrategy.Redact   => MaskingEngine.Redacted,
-        // Unreachable: the constructor rejects anything else. Fail-secure if it ever is not.
-        _                        => MaskingEngine.Redacted
-    };
+        if (_spec is not null) return MaskSpecs.Apply(value, _spec);
+        // Custom: its function decides. Built without one, it masks every character — SyntropyLog's
+        // strategyToSpec falls to the same preset for Custom with no function.
+        return _customMask is not null ? _customMask(value) : MaskSpecs.Apply(value, MaskSpecs.FullMask);
+    }
 
     /// <summary>
     /// True for a member of <see cref="MaskingStrategy"/>. An enum accepts any number — and both
@@ -70,23 +87,4 @@ public sealed class MaskingRule
     /// </summary>
     internal static bool IsOneName(string text) =>
         Array.Exists(KnownNameList, name => string.Equals(name, text, StringComparison.OrdinalIgnoreCase));
-
-    private static string MaskEmail(string value)
-    {
-        int atIndex = value.IndexOf('@');
-        if (atIndex <= 1) return new string('*', value.Length);
-
-        string local  = value[..atIndex];
-        string domain = value[atIndex..];
-
-        if (local.Length <= 2) return new string('*', local.Length) + domain;
-
-        return local[0] + new string('*', local.Length - 2) + local[^1] + domain;
-    }
-
-    private static string MaskLastFour(string value)
-    {
-        if (value.Length <= 4) return new string('*', value.Length);
-        return new string('*', value.Length - 4) + value[^4..];
-    }
 }

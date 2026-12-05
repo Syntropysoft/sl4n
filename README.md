@@ -54,7 +54,7 @@ Additive — nothing existing changes shape.
 
 - **One sink can receive the truth.** Masking runs before the transport loop, so every sink used to
   get the same redacted entry — right for consoles, wrong for the audit ledger, where
-  `j**n@example.com` proves nothing. Register a sink under `Sl4nTransportKeys.Unmasked` with plain
+  `j***@example.com` proves nothing. Register a sink under `Sl4nTransportKeys.Unmasked` with plain
   keyed DI and it gets the values as they arrived. [→](#one-sink-that-needs-the-truth)
 - **`retentionUntil`**, the compliance window materialised at write time, so a purge is an indexable
   range scan. `RetentionPolicy` gained `Months` and `Years` — and the arithmetic rounds **long**,
@@ -95,7 +95,7 @@ public class PaymentService(ILogger<PaymentService> logger)
 What lands on the console (structured JSON, one line):
 
 ```json
-{"timestamp":"2026-06-20T13:11:48.0600000+00:00","level":"information","category":"PaymentService","message":"Card charged 299.9 for j**n@example.com","correlationId":"req-001","Amount":299.9,"Email":"j**n@example.com"}
+{"timestamp":"2026-06-20T13:11:48.0600000+00:00","level":"information","category":"PaymentService","message":"Card charged 299.9 for j***@example.com","correlationId":"req-001","Amount":299.9,"Email":"j***@example.com"}
 ```
 
 `correlationId` was propagated automatically from the inbound HTTP header; `Email` was masked automatically — **by configuration, not magic**. Your business code is unchanged. From here you shape it: which fields each level emits, masking rules, where logs go, retention — each declared once. The sections below are how.
@@ -248,13 +248,17 @@ only `token`.
 
 | Field key (examples) | Strategy | Result |
 |---|---|---|
-| `credit_card`, `CardNumber`, `payment_number` | Last four | `************1234` |
-| `ssn`, `SocialSecurityNumber` | Last four | `*****6789` |
-| `email`, `user_email`, `EmailAddress`, exactly `mail` | Email — first + last char | `j**n@example.com` |
-| `phone`, `PhoneNumber`, `mobile_number`, exactly `mobile` or `tel` | Last four | `******4567` |
+| `credit_card`, `CardNumber`, `payment_number` | Last four digits | `****-****-****-1234` |
+| `ssn`, `SocialSecurityNumber` | Last four digits | `***-**-6789` |
+| `email`, `user_email`, `EmailAddress`, exactly `mail` | Email — first char + domain | `j***@example.com` |
+| `phone`, `PhoneNumber`, `mobile_number`, exactly `mobile` or `tel` | Last four digits | `+*******1234` |
 | `password`, `pass`, `pwd`, `secret` — and `ClientSecret`, `user_password` | Redact | `[REDACTED]` |
 | `token`, `key`, `jwt`, `bearer` — and `RefreshToken`, `access_token`, `api_key`, `privateKey` | Redact | `[REDACTED]` |
 | `auth`, `Authorization`, `credential`, `ConnectionString`, `session_id` | Redact | `[REDACTED]` |
+
+The strategies are SyntropyLog's presets, the same in every port of the family: *last four digits*
+masks only the digits and keeps separators and letters, so a value with four digits or fewer comes
+out as it is.
 
 The first matching rule wins, in that order. Credentials come out as `[REDACTED]` whatever their
 length: a credential's length already says what kind it is (a JWT, a provider's opaque token).
@@ -287,7 +291,7 @@ a number (`"4"`), a comma list (`"FullMask, Email"`), an array, or an environmen
 over the name (`sl4n__masking__rules__0__strategy__0`). .NET would turn each of those into some
 other strategy without a word, so the rule would not do what it says. A rule with no `strategy`
 uses `FullMask`. `Custom` needs a function, which configuration cannot carry: from configuration
-it runs `FullMask`.
+it runs `FullMask` — to describe a mask of your own there, use a `spec` (below).
 
 ```csharp
 cfg.Masking.Rules.Add(new MaskingRuleConfig
@@ -296,6 +300,30 @@ cfg.Masking.Rules.Add(new MaskingRuleConfig
     Strategy = MaskingStrategy.Redact,
 });
 ```
+
+A rule can also describe its own mask, with no code: a `spec`, SyntropyLog's `MaskSpec` — the same
+in every port of the family, pinned by a shared fixture.
+
+```json
+{ "pattern": "^cuit$", "spec": { "scope": "digits", "unmaskStart": 2, "unmaskEnd": 1 } }
+```
+
+`20-12345678-9` comes out `20-********-9`. The fields:
+
+| Field | Does | Default |
+|---|---|---|
+| `redact` | the whole value becomes `[REDACTED]`; wins over the rest | `false` |
+| `unmaskStart` / `unmaskEnd` | keep the first / last N — characters, or digits under `"scope": "digits"` | `0` |
+| `scope` | `all` masks every character; `digits` only the digits 0–9 and keeps the rest | `all` |
+| `keepAfter` | keep everything from this text on — `"@"` keeps an email's domain | none |
+| `maskChar` | the mask character | `*` |
+| `preserveLength` | one mask character per masked one; `false` caps the run at 8 | `true` |
+
+A `spec` wins over the rule's `strategy`, a name inside it that is not one of these is ignored, and
+`"spec": {}` masks every character — all as in SyntropyLog. It does what it declares, also when
+that shows the whole value: `unmaskEnd: 4` leaves `"12"` as `12`. Its values are read as written,
+like `strategy`: a `scope` other than one name (`"1"`, `"All, Digits"`), a negative count or an
+empty `maskChar` stops the host at start, naming the key. In code: `new MaskingRule(regex, new MaskSpec { Scope = MaskScope.Digits, UnmaskEnd = 4 })`.
 
 Guarantees:
 
@@ -308,7 +336,7 @@ Guarantees:
 ### One sink that needs the truth
 
 Masking is right for consoles, APMs and dashboards, and wrong for exactly one sink: the audit
-ledger, where `j**n@example.com` proves nothing. Register that sink with **keyed DI** — the
+ledger, where `j***@example.com` proves nothing. Register that sink with **keyed DI** — the
 mechanism .NET already gives you — and it receives the values as they arrived:
 
 ```csharp
@@ -320,7 +348,7 @@ Same log call, two sinks, two truths:
 
 ```jsonc
 // console (masked, as always)
-{"level":"information","message":"Charged 299.9 for j**n@example.com","Email":"j**n@example.com"}
+{"level":"information","message":"Charged 299.9 for j***@example.com","Email":"j***@example.com"}
 
 // audit ledger (keyed Unmasked)
 {"level":"information","message":"Charged 299.9 for john@example.com","Email":"john@example.com"}
@@ -533,7 +561,7 @@ services.AddSl4n(cfg => cfg.Masking.EnableDefaultRules = true);
 services.UseSpyTransport(spy);           // capture entries instead of writing to the console
 
 // … exercise the code under test, then assert on what was emitted:
-spy.Entries[0]["Email"].Should().Be("j**n@example.com");   // masking really ran
+spy.Entries[0]["Email"].Should().Be("j***@example.com");   // masking really ran
 spy.AtLevel("error").Should().BeEmpty();
 spy.AnyMessageContains("information", "Order created").Should().BeTrue();
 ```
@@ -564,8 +592,9 @@ services.AddSl4n(cfg =>
 `OnLogFailure` and `OnMaskingError` are delegates and cannot come from configuration: set them with
 `services.Configure<Sl4nConfig>(…)`. A configuration that would not bind as written fails at host
 start: a value that does not convert — including one inside a masking rule or a retention policy —
-with `InvalidOperationException`, and a `loggingMatrix` level that is not an array (`"error": "*"`)
-with `OptionsValidationException`. Write levels as arrays: `"error": ["*"]`.
+with `InvalidOperationException`; and with `OptionsValidationException` a `loggingMatrix` level that
+is not an array (`"error": "*"`), a masking `strategy` that is not exactly one name, or a `spec`
+that would not run as written (see *Masking*). Write levels as arrays: `"error": ["*"]`.
 
 ---
 
