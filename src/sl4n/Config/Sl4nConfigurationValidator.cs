@@ -96,9 +96,27 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
             IConfigurationSection? spec = Child(rule, nameof(MaskingRuleConfig.Spec));
             if (spec is null) continue;
 
+            // "spec": "digits" binds as no spec, and the rule would run its strategy.
+            if (spec.Value is { Length: > 0 } single)
+            {
+                invalid.Add((spec.Path, $"'{single}'",
+                    "a spec is an object of fields, e.g. { \"scope\": \"digits\", \"unmaskEnd\": 4 }."));
+                continue;
+            }
+
+            // A field with entries under it ("redact": [true]) binds as its default, with no word.
+            foreach (string name in SpecFields)
+            {
+                IConfigurationSection? field = Child(spec, name);
+                IConfigurationSection[] entries = field?.GetChildren().ToArray() ?? [];
+                if (entries.Length > 0)
+                    invalid.Add((field!.Path, "[" + string.Join(", ", entries.Select(e => e.Value)) + "]",
+                        "write a single value, not a list or an object."));
+            }
+
             IConfigurationSection? scope = Child(spec, nameof(MaskSpec.Scope));
-            if (scope is not null && ScopeNotOneName(scope) is { } written)
-                invalid.Add((scope.Path, written, "write exactly one of: All, Digits."));
+            if (scope?.Value is { } scopeText && !IsScopeName(scopeText))
+                invalid.Add((scope.Path, $"'{scopeText}'", "write exactly one of: All, Digits."));
 
             foreach (string count in new[] { nameof(MaskSpec.UnmaskStart), nameof(MaskSpec.UnmaskEnd) })
             {
@@ -116,22 +134,23 @@ internal sealed class Sl4nConfigurationValidator : IValidateOptions<Sl4nConfig>
         return invalid;
     }
 
-    // What was written under "scope" when it is not exactly one name, or null when it is (or empty).
-    private static string? ScopeNotOneName(IConfigurationSection scope)
-    {
-        IConfigurationSection[] entries = scope.GetChildren().ToArray();
-        if (entries.Length > 0) return "[" + string.Join(", ", entries.Select(e => e.Value)) + "]";
-        if (scope.Value is null) return null;
-        bool oneName = string.Equals(scope.Value, nameof(MaskScope.All), StringComparison.OrdinalIgnoreCase)
-            || string.Equals(scope.Value, nameof(MaskScope.Digits), StringComparison.OrdinalIgnoreCase);
-        return oneName ? null : $"'{scope.Value}'";
-    }
+    // MaskSpec's fields, by nameof: no reflection. A name that is not one of them is ignored.
+    private static readonly string[] SpecFields =
+    [
+        nameof(MaskSpec.Redact), nameof(MaskSpec.UnmaskStart), nameof(MaskSpec.UnmaskEnd), nameof(MaskSpec.Scope),
+        nameof(MaskSpec.KeepAfter), nameof(MaskSpec.MaskChar), nameof(MaskSpec.PreserveLength),
+    ];
+
+    private static bool IsScopeName(string text) =>
+        string.Equals(text, nameof(MaskScope.All), StringComparison.OrdinalIgnoreCase)
+        || string.Equals(text, nameof(MaskScope.Digits), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Positions, in the bound <see cref="MaskingConfig.Rules"/>, of the rules whose <c>spec</c> is
-    /// written empty (<c>"spec": {}</c>). In SyntropyLog an empty spec is a spec — every character
-    /// masked, the rule's strategy ignored — but an empty section does not bind, so the rule would
-    /// run its strategy. The binder adds the rules in the order of the section's children.
+    /// Positions, among the rules this section binds, of those whose <c>spec</c> is written empty
+    /// (<c>"spec": {}</c>). In SyntropyLog an empty spec is a spec — every character masked, the
+    /// rule's strategy ignored — but an empty section does not bind, so the rule would run its
+    /// strategy. The binder adds the rules in the order of the section's children, AFTER any rule
+    /// already in the list: the caller adds that offset.
     /// </summary>
     internal static IReadOnlyList<int> RulesWithAnEmptySpec(IConfiguration section)
     {

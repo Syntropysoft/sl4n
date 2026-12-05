@@ -513,6 +513,12 @@ listed here so they live in the roadmap like everything else:
       behavior at every other spec boundary: `RulesWithAnEmptySpec` (pure) finds those rules and a
       `PostConfigure` in `AddSl4n(IConfiguration)` gives them an empty `MaskSpec`.
       `MaskSpecAsWrittenTests`: 9 seen red first. The AOT smoke checks `"scope": "1"`.
+      The second review found two more, fixed here with their tests seen red: the empty spec landed
+      on the wrong rule when rules had been added in code first (the binder APPENDS the configured
+      ones) — `AddSl4n(IConfiguration)` now binds in its own `Configure` step, counting the rules
+      already there, and registers the reload token itself (pinned by a reload test, checked by
+      mutation); and a known field written as a list (`"redact": [true]` bound as `false`) or a spec
+      written as a single value were dropped with no word — rejected at start.
 
 - [x] **Perf: per-key-name decision cache in masking** — DONE 2026-07-11 (family fix, found by
       the Java port's JMH suite; Java 4,497→1,187 ns/op, JS 442→183, Python 5,576→1,697, all

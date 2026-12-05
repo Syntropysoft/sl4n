@@ -139,8 +139,8 @@ public sealed class MaskSpecTests
     [Fact]
     public void A_negative_count_in_code_masks_as_zero()
     {
-        // A negative count is read as zero, so it masks more, never less. (Rejecting it at start
-        // from configuration is a pending PARITY-ROADMAP item.)
+        // A negative count is read as zero, so it masks more, never less. (From configuration it
+        // is rejected at start: MaskSpecAsWrittenTests.)
         MaskSpecs.Apply("secret", new MaskSpec { UnmaskStart = -3, UnmaskEnd = -1 }).Should().Be("******");
     }
 
@@ -269,6 +269,99 @@ public sealed class MaskSpecAsWrittenTests
         using ServiceProvider provider = Build(spec);
 
         Mask(provider, "20-12345678-9").As<string>().Should().EndWith("-9").And.NotContain("12345678");
+    }
+
+    [Theory]
+    [InlineData("""{ "redact": [ true ] }""", "redact")]                // bound as false: showed the length
+    [InlineData("""{ "preserveLength": [ false ] }""", "preserveLength")] // kept true: showed the length
+    [InlineData("""{ "unmaskEnd": { "x": 4 } }""", "unmaskEnd")]
+    public void A_spec_field_written_as_an_array_or_an_object_stops_the_host(string spec, string field)
+    {
+        using ServiceProvider provider = Build(spec);
+
+        Action start = () => provider.GetRequiredService<MaskingEngine>();
+
+        start.Should().Throw<OptionsValidationException>().WithMessage($"*sl4n:masking:rules:0:spec:{field}*");
+    }
+
+    [Fact]
+    public void A_spec_written_as_a_single_value_stops_the_host()
+    {
+        // "spec": "digits" bound as no spec at all: the rule ran LastFour. In JS any spec value is
+        // a spec; a single value is not one sl4n can read, so it says so.
+        using ServiceProvider provider = Build("\"digits\"");
+
+        Action start = () => provider.GetRequiredService<MaskingEngine>();
+
+        start.Should().Throw<OptionsValidationException>().WithMessage("*sl4n:masking:rules:0:spec*'digits'*");
+    }
+
+    [Fact]
+    public void An_empty_spec_lands_on_its_own_rule_after_rules_added_in_code()
+    {
+        // The binder appends the configured rules to the ones already in the list, so the empty
+        // spec must be placed counting those (found by the review).
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(
+                """{ "sl4n": { "masking": { "enableDefaultRules": false, "rules": [ { "pattern": "^a$", "strategy": "LastFour", "spec": {} } ] } } }""")))
+            .Build();
+        ServiceCollection services = new();
+        services.Configure<Sl4nConfig>(c => c.Masking.Rules.Add(new MaskingRuleConfig { Pattern = "^x$", Strategy = MaskingStrategy.LastFour }));
+        services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        MaskingEngine engine = provider.GetRequiredService<MaskingEngine>();
+
+        engine.Apply(new[] { KeyValuePair.Create("a", (object?)"12345678") }).Single().Value.Should().Be("********");
+        engine.Apply(new[] { KeyValuePair.Create("x", (object?)"12345678") }).Single().Value.Should().Be("****5678");
+    }
+
+    [Fact]
+    public void An_empty_spec_lands_on_its_own_rule_when_the_rule_keys_are_not_contiguous()
+    {
+        // Environment variables can leave gaps (rules__0, rules__5): the binder adds the rules in
+        // the order of the section's children, and so is the position counted.
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["sl4n:masking:enableDefaultRules"] = "false",
+                ["sl4n:masking:rules:0:pattern"] = "^a$",
+                ["sl4n:masking:rules:0:strategy"] = "LastFour",
+                ["sl4n:masking:rules:5:pattern"] = "^b$",
+                ["sl4n:masking:rules:5:strategy"] = "LastFour",
+                ["sl4n:masking:rules:5:spec"] = null,          // how JSON writes "spec": {}
+                ["sl4n:masking:rules:10:pattern"] = "^c$",
+                ["sl4n:masking:rules:10:strategy"] = "LastFour",
+            })
+            .Build();
+        ServiceCollection services = new();
+        services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        MaskingEngine engine = provider.GetRequiredService<MaskingEngine>();
+
+        object? MaskOf(string key) => engine.Apply(new[] { KeyValuePair.Create(key, (object?)"12345678") }).Single().Value;
+        MaskOf("a").Should().Be("****5678");
+        MaskOf("b").Should().Be("********");
+        MaskOf("c").Should().Be("****5678");
+    }
+
+    [Fact]
+    public void A_reloaded_configuration_reaches_IOptionsMonitor()
+    {
+        // AddSl4n(IConfiguration) binds in its own Configure step (to place an empty spec), so it
+        // registers the change token Configure<T>(IConfiguration) used to: pinned here.
+        IConfigurationRoot configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["sl4n:masking:regexTimeoutMs"] = "100" })
+            .Build();
+        ServiceCollection services = new();
+        services.AddSl4n(configuration.GetSection(Sl4nConfig.SectionName));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IOptionsMonitor<Sl4nConfig> monitor = provider.GetRequiredService<IOptionsMonitor<Sl4nConfig>>();
+        monitor.CurrentValue.Masking.RegexTimeoutMs.Should().Be(100);
+
+        configuration["sl4n:masking:regexTimeoutMs"] = "250";
+        configuration.Reload();
+
+        monitor.CurrentValue.Masking.RegexTimeoutMs.Should().Be(250);
     }
 
     [Fact]

@@ -20,24 +20,32 @@ public static class Sl4nServiceCollectionExtensions
     /// <para>A configuration that would not bind as written fails when the options are first read,
     /// at host start: a value that does not convert — inside a masking rule or a retention policy
     /// too — throws <see cref="InvalidOperationException"/>, and a <c>loggingMatrix</c> level that is
-    /// not a non-empty array, or a masking rule's <c>strategy</c> that is not exactly one
+    /// not a non-empty array, a masking rule's <c>strategy</c> that is not exactly one
     /// <see cref="MaskingStrategy"/> name (a number or a comma list would bind as another strategy),
-    /// throws <see cref="OptionsValidationException"/>. A retention policy with more than one unit
+    /// or a <c>spec</c> that would not run as written (a <c>scope</c> that is not one name, a
+    /// negative count, an empty <c>maskChar</c>, a list where a value goes) throws
+    /// <see cref="OptionsValidationException"/>. A retention policy with more than one unit
     /// throws <see cref="Sl4nConfigurationException"/> when the services are built.</para>
     /// </summary>
     public static IServiceCollection AddSl4n(
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<Sl4nConfig>(configuration);
-        // "spec": {} is a spec in SyntropyLog (every character masked), but an empty section does
-        // not bind: give those rules their empty spec.
-        services.PostConfigure<Sl4nConfig>(config =>
+        // What Configure<Sl4nConfig>(configuration) does — bind, and reload with the configuration —
+        // plus one step: "spec": {} is a spec in SyntropyLog (every character masked), but an empty
+        // section does not bind, so those rules get their empty spec here. The binder appends the
+        // configured rules after any already in the list (an earlier Configure, AddSl4n(Action)):
+        // counted first, so each empty spec lands on its own rule.
+        services.AddOptions<Sl4nConfig>().Configure(config =>
         {
+            int before = config.Masking.Rules.Count;
+            configuration.Bind(config);
             foreach (int position in Sl4nConfigurationValidator.RulesWithAnEmptySpec(configuration))
-                if (position < config.Masking.Rules.Count)
-                    config.Masking.Rules[position].Spec ??= new MaskSpec();
+                if (before + position < config.Masking.Rules.Count)
+                    config.Masking.Rules[before + position].Spec ??= new MaskSpec();
         });
+        services.AddSingleton<IOptionsChangeTokenSource<Sl4nConfig>>(
+            new ConfigurationChangeTokenSource<Sl4nConfig>(Options.DefaultName, configuration));
         services.AddSingleton<IValidateOptions<Sl4nConfig>>(new Sl4nConfigurationValidator(configuration));
         return services.AddSl4nCore();
     }

@@ -592,8 +592,9 @@ services.AddSl4n(cfg =>
 `OnLogFailure` and `OnMaskingError` are delegates and cannot come from configuration: set them with
 `services.Configure<Sl4nConfig>(…)`. A configuration that would not bind as written fails at host
 start: a value that does not convert — including one inside a masking rule or a retention policy —
-with `InvalidOperationException`, and a `loggingMatrix` level that is not an array (`"error": "*"`)
-with `OptionsValidationException`. Write levels as arrays: `"error": ["*"]`.
+with `InvalidOperationException`; and with `OptionsValidationException` a `loggingMatrix` level that
+is not an array (`"error": "*"`), a masking `strategy` that is not exactly one name, or a `spec`
+that would not run as written (see *Masking*). Write levels as arrays: `"error": ["*"]`.
 
 ---
 
