@@ -1,8 +1,10 @@
-# TAREA: {{TASK_ID}} — spike / sugerencia (NO implementa)
+<!-- chasis-kit v21 · molde de prompt. Los `<<…>>` son huecos de EJECUCIÓN: los rellena `x-plan` en cada corrida
+     con los datos de la ficha. No son huecos de instalación (llaves dobles): ningún gate los toma por hueco sin minar. -->
+# TAREA: <<TASK_ID>> — spike / sugerencia (NO implementa)
 
-Actúa como un Principal Staff Engineer. Vamos a trabajar en la ficha: {{TASK_ID}}.
-Resumen: {{TASK_SUMMARY}}
-Config declarada por la ficha (modelo/esfuerzo): {{TASK_MODEL}}
+Actúa como un Principal Staff Engineer. Vamos a trabajar en la ficha: <<TASK_ID>>.
+Resumen: <<TASK_SUMMARY>>
+Config declarada por la ficha (modelo/esfuerzo): <<TASK_MODEL>>
 
 INVARIANTES DE LA SESIÓN:
 1. Una tarea = una sesión.
@@ -23,4 +25,4 @@ PASOS DE EJECUCIÓN OBLIGATORIOS:
 4. FICHAR: lo que exija código sale como ficha NUEVA enlazada. Acá no se implementa.
 5. VALIDAR: el gate de docs del repo, sin problemas nuevos contra el baseline. NO corresponde
    lint/typecheck/test: si se tocó código, no era un spike.
-6. COMMIT: sólo documentación. CERRAR: ficha a su estado terminal + /sl4n-learn.
+6. COMMIT: sólo documentación. CERRAR: ficha a su estado terminal + /x-learn.
