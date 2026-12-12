@@ -10,7 +10,11 @@ namespace Sl4n;
 public sealed class ClassicConsoleTransport : ITransport
 {
     /// <summary>Writes the entry as one human-readable line.</summary>
-    public void Log(IReadOnlyDictionary<string, object?> entry)
+    public void Log(IReadOnlyDictionary<string, object?> entry) => Console.WriteLine(Render(entry));
+
+    // The line, without writing it: Console.Out is process-wide, so the tests read this instead of
+    // redirecting it while other tests write to the console.
+    internal static string Render(IReadOnlyDictionary<string, object?> entry)
     {
         entry.TryGetValue("timestamp", out object? ts);
         entry.TryGetValue("level",     out object? level);
@@ -29,7 +33,7 @@ public sealed class ClassicConsoleTransport : ITransport
             sb.Append(' ').Append(kv.Key).Append('=').Append(kv.Value);
         }
 
-        Console.WriteLine(sb.ToString());
+        return sb.ToString();
     }
 
     private static string ShortLevel(string? level) => level switch
