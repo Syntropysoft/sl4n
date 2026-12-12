@@ -1,4 +1,4 @@
-<!-- chasis-kit v17 -->
+<!-- chasis-kit v20 -->
 # Autoría de skills del chasis
 
 > Se lee **solo** al crear o editar una skill. No aplica a ninguna otra tarea, por eso
@@ -92,7 +92,10 @@ realmente EXCLUYE lo que estás midiendo.
 > Casos: `git stash` no toca los untracked (el baseline «limpio» devolvió el mismo número que el
 > sucio); un hook commiteado sin bit `+x` que se citaba como «ya no depende de acordarse» y nunca
 > corrió — y al encenderlo resultó que tampoco podía pasar (exigía cero absoluto en un estado que
-> depende de la máquina → ver el patrón ratchet en el README del kit).
+> depende de la máquina → ver el patrón ratchet en el README del kit). Y uno que no corre según
+> la RAMA: con `core.hooksPath=.githooks` y la instalación todavía sin mergear, la rama publicada
+> no tiene esa carpeta y no corre ningún hook — ni el del kit ni el global que desplazó
+> (negocios-ia/kit, 2026-12-08; README, paso 8).
 
 ### 4.5 No justifiques una capa con una métrica que no mediste
 ❌ NEVER mover texto entre capas justificándolo con un ahorro de tokens estimado a ojo.

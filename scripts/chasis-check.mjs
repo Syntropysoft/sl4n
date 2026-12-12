@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// chasis-kit v15
+// chasis-kit v43
 /**
  * chasis-check — el gate que le faltaba a `.claude/`.
  *
@@ -10,10 +10,12 @@
  * todo se veía bien, y quien clonara recibía tres punteros al vacío.
  *
  * Dos chequeos:
- *   A · HUÉRFANOS      — todo `.md` bajo `.claude/` (y todo `.mdc` bajo `.cursor/`) que está en
- *                        disco tiene que estar en git.
- *   B · PUNTEROS       — toda ruta `.claude/…md` citada desde un archivo versionado tiene que
- *                        existir Y estar en git.
+ *   A · HUÉRFANOS      — todo `.md` bajo `.claude/` y bajo `chasis/` (y todo `.mdc` bajo `.cursor/`)
+ *                        que está en disco tiene que estar en git.
+ *   B · PUNTEROS       — toda ruta `.claude/…md` o `chasis/…md` citada desde un archivo versionado
+ *                        tiene que existir Y estar en git.
+ * `chasis/` entró en v26 (corte 1 paso 6): ahí viven el perfil, la fuente de la regla y los
+ * procedimientos; un procedimiento citado que para el clon no existe es un agente siguiendo nada.
  *
  * El criterio es `git ls-files`, NO el disco: un archivo que git ignora no existe para nadie más.
  *
@@ -77,9 +79,11 @@ const HOOKS_DIR = '.githooks';
 const hayClaude = existsSync(path.join(ROOT, '.claude'));
 const hayCursor = existsSync(path.join(ROOT, '.cursor'));
 const hayHooks = existsSync(path.join(ROOT, HOOKS_DIR));
+const CHASIS_DIR = 'chasis';
+const hayChasis = existsSync(path.join(ROOT, CHASIS_DIR));
 
-if (!hayClaude && !hayCursor && !hayHooks) {
-  console.error(`chasis-check: en ${ROOT} no hay .claude/, .cursor/ ni ${HOOKS_DIR}/ — nada que chequear (¿chasis sin instalar?).`);
+if (!hayClaude && !hayCursor && !hayHooks && !hayChasis) {
+  console.error(`chasis-check: en ${ROOT} no hay .claude/, .cursor/, ${CHASIS_DIR}/ ni ${HOOKS_DIR}/ — nada que chequear (¿chasis sin instalar?).`);
   process.exit(2);
 }
 
@@ -90,9 +94,11 @@ const onDisk = !hayClaude ? [] : git('ls-files --cached --others --exclude-stand
   .concat(
     // `--others` respeta .gitignore, así que los ignorados no aparecen: los buscamos aparte.
     // También .mjs: el modo de falla 4.6 aplica igual a un hook o un script tragado por el ignore.
-    listarArchivos(path.join(ROOT, '.claude'), (rel) => rel.endsWith('.md') || rel.endsWith('.mjs'), '', [], (rel) => rel === WORKTREES).map((rel) => `.claude/${rel}`),
+    listarArchivos(path.join(ROOT, '.claude'), (rel) => rel.endsWith('.md') || rel.endsWith('.mjs') || rel === 'settings.json', '', [], (rel) => rel === WORKTREES).map((rel) => `.claude/${rel}`),
   )
-  .filter((f) => (f.endsWith('.md') || f.endsWith('.mjs')) && !/\.local\./.test(path.basename(f)))
+  // + .claude/settings.json (v28): ahí se cablean los hooks de Claude; tragado por el .gitignore, los
+  // hooks no existen para el clon (K2). settings.local.json es local a propósito: no es un hallazgo.
+  .filter((f) => (f.endsWith('.md') || f.endsWith('.mjs') || f === '.claude/settings.json') && !/\.local\./.test(path.basename(f)))
   // Si el worktree NO está ignorado, `--others` también lo lista: se filtra igual, es la misma cosa.
   .filter((f) => !f.startsWith(`.claude/${WORKTREES}/`));
 
@@ -101,15 +107,32 @@ const onDisk = !hayClaude ? [] : git('ls-files --cached --others --exclude-stand
 const cursorEnDisco = !hayCursor ? [] :
   listarArchivos(path.join(ROOT, '.cursor'), (rel) => rel.endsWith('.mdc')).map((rel) => `.cursor/${rel}`);
 
-const huerfanos = [...new Set([...onDisk, ...cursorEnDisco])].filter((f) => !tracked.has(f)).sort();
+// `chasis/`: perfil, fuente de la regla, procedimientos y legado. Todo `.md` cuenta; un `.gitignore`
+// con `chasis/` entero es el modo de falla 4.6 otra vez.
+const chasisEnDisco = !hayChasis ? [] :
+  listarArchivos(path.join(ROOT, CHASIS_DIR), (rel) => rel.endsWith('.md')).map((rel) => `${CHASIS_DIR}/${rel}`);
+
+const huerfanos = [...new Set([...onDisk, ...cursorEnDisco, ...chasisEnDisco])].filter((f) => !tracked.has(f)).sort();
 
 // ── B · punteros: rutas .claude/…md citadas desde archivos versionados ─────────────────
 // Los `*.spec.mjs` quedan fuera: sus rutas `.claude/…md` son DATOS de fixture, no citas — la
 // misma regla que ya protegía a este archivo por comentario (ver ABS), aplicada a los specs.
-const scan = !hayClaude ? [] : [...tracked].filter((f) => (f.endsWith('.md') || f.endsWith('.mjs')) && !f.endsWith('.spec.mjs'));
+// Los GATES del kit vendored en scripts/ (llevan la marca `chasis-kit vN` en la cabecera) tampoco se
+// escanean: las rutas que nombran son lo que MIDEN o ESCRIBEN (perfil-check cita `chasis/perfil.md`
+// y las reglas que renderiza), no lo que afirman — en un repo que todavía no tiene chasis/ el gate
+// se denunciaba a sí mismo (v27, visto en el spec de chasis-ci, 2026-12-10). Un .mjs del repo sin
+// esa marca sí se escanea: un hook propio que cita una regla la tiene que tener en git.
+const esGateDelKit = (f) => {
+  if (!f.startsWith('scripts/') || !f.endsWith('.mjs')) return false;
+  try { return /chasis-kit v\d+/.test(readFileSync(path.join(ROOT, f), 'utf8').split('\n').slice(0, 3).join('\n')); } catch { return false; }
+};
+const scan = !(hayClaude || hayChasis) ? [] : [...tracked].filter((f) => (f.endsWith('.md') || f.endsWith('.mjs')) && !f.endsWith('.spec.mjs') && !esGateDelKit(f));
 const colgados = [];
 
-const ABS = /\.claude\/[A-Za-z0-9_./-]+\.md/g;          // una ruta bajo .claude/ terminada en .md
+// Con borde a la izquierda (v35): `negocios-ia/chasis/DESIGN.md` no es el chasis/ del kit (integral-kit-negocio,
+// 2026-12-10). `../chasis/…` sigue contando: antes de la `/` hay un punto. Hueco conocido: un enlace relativo a su
+// carpeta (`[x](chasis/a.md)` desde `negocios-ia/README.md`) se sigue leyendo desde la raíz.
+const ABS = /(?<![\w-]\/)(?:\.claude|chasis)\/[A-Za-z0-9_./-]+\.md/g;  // una ruta bajo .claude/ o chasis/ terminada en .md
 // Ojo: este archivo también se escanea a sí mismo, así que ningún comentario de acá puede
 // contener una ruta de ejemplo bajo .claude/ — se reportaría como puntero roto (pasó al escribirlo).
 const REL = /\]\(([^)\s]+\.md)\)/g;                      // [texto](../ruta/relativa.md)
@@ -129,8 +152,11 @@ for (const file of scan) {
 
   for (const m of text.matchAll(ABS)) refs.add(m[0]);
   for (const m of sinCodigo.matchAll(REL)) {
-    const resolved = path.normalize(path.join(path.dirname(file), m[1]));
-    if (resolved.startsWith('.claude/')) refs.add(resolved);
+    if (m[1].includes('{{')) continue; // hueco de instalación de una plantilla (chasis/plantillas/), no un puntero: lo vigila docs-linkcheck D
+    // `path.posix`: las rutas de git usan `/` también en Windows, y ahí `path` armaba `\` y el enlace no
+    // empezaba con `.claude/` — no se revisaba (hipótesis, importador 2026-12-12; caso 24 del spec).
+    const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), m[1]));
+    if (resolved.startsWith('.claude/') || resolved.startsWith(`${CHASIS_DIR}/`)) refs.add(resolved);
   }
 
   for (const ref of refs) {
@@ -159,18 +185,18 @@ if (hayHooks) {
 }
 
 // ── informe ───────────────────────────────────────────────────────────────────────────
-const mitades = [hayClaude ? '.claude/' : null, hayCursor ? '.cursor/' : null, hayHooks ? `${HOOKS_DIR}/` : null].filter(Boolean);
+const mitades = [hayClaude ? '.claude/' : null, hayCursor ? '.cursor/' : null, hayChasis ? `${CHASIS_DIR}/` : null, hayHooks ? `${HOOKS_DIR}/` : null].filter(Boolean);
 console.log(`chasis-check · raíz escaneada: ${ROOT} · mitades activas: ${mitades.join(' + ')}`);
 
 if (huerfanos.length) {
-  console.log(`\nA · Huérfanos — archivos del chasis (.claude/, .cursor/) fuera de git: ${huerfanos.length}`);
+  console.log(`\nA · Huérfanos — archivos del chasis (.claude/, .cursor/, chasis/) fuera de git: ${huerfanos.length}`);
   for (const f of huerfanos) console.log(`   ${f}`);
   console.log('   → git NO los versiona. Revisá .gitignore: `.claude/*` tiene whitelist por');
   console.log('     DIRECTORIO, así que un archivo suelto en la raíz de .claude/ cae fuera.');
 }
 
 if (colgados.length) {
-  console.log(`\nB · Punteros rotos — rutas .claude/…md citadas que no están en git: ${colgados.length}`);
+  console.log(`\nB · Punteros rotos — rutas .claude/…md o chasis/…md citadas que no están en git: ${colgados.length}`);
   for (const c of colgados) console.log(`   ${c.file} → ${c.ref}  (${c.motivo})`);
 }
 
