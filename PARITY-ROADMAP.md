@@ -39,6 +39,10 @@ Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, A
   configuration keys are case-insensitive and any case still names one strategy, and a rule
   with no `strategy` runs `FullMask` (over-masks; documented on `MaskingRuleConfig`). Everything
   else matches: one name or the host does not start (2026-12-04, PR #22).
+- **Two context fields mapped to one outbound name stop the host.** JS builds the headers with
+  `result[wireName] = …`, so the last field wins and nothing says so. sl4n rejects the map at
+  startup (`Sl4nOptionsValidator`, names compared ignoring case): a map that sends two fields to
+  one name does not do what it says (2026-12-12, Gabriel, R6).
 
 ---
 
@@ -755,7 +759,7 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       (1000 years passes). Four tests seen red first (years 9999, and `int.MaxValue` in each unit).
       Residual, by construction: a window accepted today that overflows for an entry stamped
       thousands of years later still drops that entry, counted — only windows of ~7,900 years reach it.
-- [ ] **R6 · Two context fields mapped to the same outbound header make every call throw.**
+- [x] **R6 · Two context fields mapped to the same outbound header make every call throw.**
       `GetPropagationHeaders` → `ToImmutableDictionary` keyed by header name:
       `{ correlationId: "X-Request-Id", requestId: "X-Request-Id" }` → `ArgumentException` from
       `SendAsync`. Nothing validates the map at startup. No test.
@@ -763,7 +767,10 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       enumerated wins, which is what Node does (`result[wireName] = …`). What is left is the
       boundary: reject the duplicate at startup (Node does not), or keep last-wins and document it.
       **Decided (2026-12-12, Gabriel): reject at startup** — a map that sends two fields to one
-      header does not do what it says. A divergence from Node, to register when done.
+      header does not do what it says. Registered under *.NET salvedades*.
+      **Done (unreleased):** `Sl4nOptionsValidator` (new, registered by every `AddSl4n`, so it covers
+      configuration and code alike) fails the options with the target, the name and both fields;
+      names compared ignoring case. Three tests seen red first.
 - [ ] **R7 · `DurableFileTransport` never retries the sink once the spool cannot be written.**
       With a backlog, `Log` runs `Append` before `Drain`; if `Append` throws (spool directory not
       creatable, no permission, disk full) it never reaches `Drain`/`TryForward`, so a recovered sink

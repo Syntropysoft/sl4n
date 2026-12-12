@@ -68,6 +68,9 @@ public static class Sl4nServiceCollectionExtensions
         // Runtime counters (getStats equivalent)
         services.TryAddSingleton<Sl4nStats>();
 
+        // Checks on the bound options, however they were written; runs at the first .Value.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<Sl4nConfig>, Sl4nOptionsValidator>());
+
         // Masking engine — masking failures also bump the stats counter, then the user's hook fires
         services.TryAddSingleton<MaskingEngine>(sp =>
         {
