@@ -18,7 +18,10 @@
     <!-- 4.8 is the compiler of the .NET 8 SDK, the oldest sl4n supports: an analyzer built against
          a newer Roslyn is not loaded by an older compiler. -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="3.3.4" PrivateAssets="all" />
+    <!-- Build-time checks for analyzer authors; never reaches a consumer. 3.11 is the last of the line
+         that runs on Roslyn 4.x: from 4.14 on the versions follow Roslyn's, and a 5.x would not load
+         in the SDK 9 compiler this repo still builds with (sl4n.slnx needs 9.0.200 or newer). -->
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
