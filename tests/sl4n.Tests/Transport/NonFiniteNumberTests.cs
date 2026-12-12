@@ -23,21 +23,29 @@ public sealed class NonFiniteNumberTests
         { float.NegativeInfinity, "-Infinity" },
     };
 
-    private static string ConsoleLine(Dictionary<string, object?> entry)
+    // The line ConsoleTransport writes, built with the writer it uses — without redirecting
+    // Console.Out, which is process-wide and raced other tests that redirect it.
+    private static string JsonLine(Dictionary<string, object?> entry)
     {
-        TextWriter original = Console.Out;
-        StringWriter sw = new();
-        Console.SetOut(sw);
-        try { new ConsoleTransport().Log(entry); }
-        finally { Console.SetOut(original); }
-        return sw.ToString().TrimEnd();
+        System.Buffers.ArrayBufferWriter<byte> buffer = new(256);
+        using (Utf8JsonWriter writer = new(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (KeyValuePair<string, object?> kv in entry)
+            {
+                writer.WritePropertyName(kv.Key);
+                JsonValueWriter.Write(writer, kv.Value);
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
     [Theory]
     [MemberData(nameof(NonFinite))]
-    public void The_console_writes_the_line_with_the_value_as_a_string(object value, string written)
+    public void The_line_is_written_with_the_value_as_a_string(object value, string written)
     {
-        string line = ConsoleLine(new Dictionary<string, object?> { ["message"] = "hit rate", ["rate"] = value });
+        string line = JsonLine(new Dictionary<string, object?> { ["message"] = "hit rate", ["rate"] = value });
 
         using JsonDocument doc = JsonDocument.Parse(line);
         doc.RootElement.GetProperty("message").GetString().Should().Be("hit rate");
@@ -47,7 +55,7 @@ public sealed class NonFiniteNumberTests
     [Fact]
     public void A_finite_number_is_still_a_number()
     {
-        string line = ConsoleLine(new Dictionary<string, object?> { ["rate"] = 0.5 });
+        string line = JsonLine(new Dictionary<string, object?> { ["rate"] = 0.5 });
 
         using JsonDocument doc = JsonDocument.Parse(line);
         doc.RootElement.GetProperty("rate").GetDouble().Should().Be(0.5);

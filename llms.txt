@@ -218,12 +218,16 @@ unlisted and there is no `default` ⇒ all context is dropped** — always defin
 Conceptual names (`correlationId`) are internal; the wire name is declared per source/target.
 
 ```csharp
-using (Sl4nContext.Push(("correlationId", id)))  { /* every log in here carries it */ }
+using (Sl4nContext.Push(("correlationId", id)))  { /* outgoing calls in here carry it */ }
 Sl4nContext.Set("tenantId", "acme");                        // no scope to close
 Sl4nContext.Current;                                        // ImmutableDictionary
 Sl4nContext.ExtractInbound(headers, source, cfg.Context);   // headers keyed LOWERCASE
 Sl4nContext.GetPropagationHeaders("http", cfg.Context);     // for an outgoing call
 ```
+
+`Sl4nContext` is the propagation pipeline only: it reaches outgoing calls, not log lines. A field
+reaches the logs through MEL's `BeginScope`; `UseSl4n()` does both for a request. Outside a request,
+push the field and open a scope with it.
 
 Inbound values longer than `ContextConfig.MaxInboundLength` (default 128) are left out, never cut —
 then regenerated if listed in `AutoGenerate` (1.3.0; before, any length went into every line).

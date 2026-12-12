@@ -4,8 +4,10 @@ namespace Sl4n;
 
 /// <summary>
 /// The ambient context that travels with a logical operation. Backed by <c>AsyncLocal</c>, so it
-/// follows async continuations across threads without being passed through method signatures, and
-/// every log emitted inside the scope carries it.
+/// follows async continuations across threads without being passed through method signatures.
+/// This is the propagation pipeline: outgoing calls carry it (<see cref="GetPropagationHeaders"/>),
+/// log lines do not — a field reaches the logs through MEL's <c>BeginScope</c>. The ASP.NET
+/// middleware does both for a request.
 /// </summary>
 public static class Sl4nContext
 {

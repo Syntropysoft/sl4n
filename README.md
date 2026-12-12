@@ -379,6 +379,13 @@ using Sl4nScope scope = Sl4nContext.Push(("correlationId", "req-001"), ("userId"
 Sl4nContext.Set("step", "payment");
 ```
 
+That reaches outgoing calls only. For the log lines too, open a scope with the same fields — the
+two pipelines are kept apart on purpose:
+
+```csharp
+using IDisposable? logScope = logger.BeginScope(new Dictionary<string, object?> { ["correlationId"] = "req-001" });
+```
+
 ---
 
 ## Retention policies

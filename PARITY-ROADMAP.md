@@ -802,9 +802,13 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       headers before `next()`; with `UseSl4n` first (as documented), `UseExceptionHandler`'s
       `Response.Clear()` strips them; with the exception handler first, the error log also loses
       `correlationId`. Pattern for the fix: `Response.OnStarting`. Only the happy path is tested.
-- [ ] **R10 · `llms.txt` promises that `Sl4nContext.Push` reaches the logs.** Its snippet says «every
+- [x] **R10 · `llms.txt` promises that `Sl4nContext.Push` reaches the logs.** Its snippet says «every
       log in here carries it»; only MEL `BeginScope` reaches a log line, and the README says
       `Sl4nLogger` knows nothing of `Sl4nContext`. `llms.txt` ships with the package: a contract bug.
+      **Done (2026-12-12, unreleased): the docs follow the design**, which keeps the two pipelines
+      apart on purpose (README, *Two pipelines*). `llms.txt` and the XML doc of `Sl4nContext` (which
+      said the same) now say it reaches outgoing calls, not log lines; the README's *Manual context*
+      shows the `BeginScope` that puts the field on the logs. Docs only, no test.
 - [ ] **R11 · User fields can overwrite `level`, `message`, `timestamp`, `category`; a template scope
       leaks `{OriginalFormat}`.** No reserved-key guard in the worker's state and scope loops.
       `LogInformation("charged {level}", "gold")` emits `level = gold` on an Information entry;
@@ -825,9 +829,11 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
 - [ ] **R15 · `MaskingEngine(IReadOnlyList<MaskingRule>)` keeps the caller's list.** A rule added to
       it after a key's decision was cached never applies to that key. Node clears the cache on
       `addRule`. Copy the list in the constructor.
-- [ ] **R16 · The XML doc of `Sl4nDelegatingHandler` shows a registration that throws.**
+- [x] **R16 · The XML doc of `Sl4nDelegatingHandler` shows a registration that throws.**
       `.AddHttpMessageHandler<Sl4nDelegatingHandler>()` → `InvalidOperationException`, since
       `AddSl4n` does not register the handler. The README's lambda form works.
+      **Done (2026-12-12, unreleased):** the XML doc shows the README's lambda form, and says why the
+      generic one throws and how to make it work. Docs only, no test.
 
 **Suggestions** (not bugs; each is a decision or a hardening):
 
