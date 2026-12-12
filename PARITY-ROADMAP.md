@@ -698,12 +698,17 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
 
 **Bugs:**
 
-- [ ] **R2 · A `null` context value breaks every outbound HTTP call.** `Sl4nContext.cs`
+- [x] **R2 · A `null` context value breaks every outbound HTTP call.** `Sl4nContext.cs`
       (`GetPropagationHeaders`, `ctx[e.Key]!.ToString()!`), reached from `Sl4nDelegatingHandler`.
       `Push(("tenantId", user?.TenantId))` on an anonymous request, with `tenantId` in an outbound
       map → `NullReferenceException` out of `HttpClient.SendAsync`. `Push`/`Set` take `object?`, so
       this is the API's own shape; propagation must never break the app's call. Found by two of the
       three reviewers independently. No test pushes a null value.
+
+      **Done (2026-12-12, unreleased):** a field with no value is left out, as in Node
+      (`ContextManager.getPropagationHeaders`: `value !== undefined && value !== null`); a value
+      whose `ToString()` is null too. Three tests seen red first (`NullReferenceException`): two on
+      `GetPropagationHeaders`, one through `Sl4nDelegatingHandler`, where the call now goes out.
 - [ ] **R3 · A masking rule with no usable `pattern` is dropped and the host starts.**
       `MaskingEngine.cs` (`if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;`);
       `Sl4nConfigurationValidator` never looks at `pattern`. `"patterns"` (typo), `"pattern": [...]`,
@@ -726,6 +731,9 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       `GetPropagationHeaders` → `ToImmutableDictionary` keyed by header name:
       `{ correlationId: "X-Request-Id", requestId: "X-Request-Id" }` → `ArgumentException` from
       `SendAsync`. Nothing validates the map at startup. No test.
+      *Since R2's fix it no longer throws:* the headers are built field by field and the last field
+      enumerated wins, which is what Node does (`result[wireName] = …`). What is left is the
+      boundary: reject the duplicate at startup (Node does not), or keep last-wins and document it.
 - [ ] **R7 · `DurableFileTransport` never retries the sink once the spool cannot be written.**
       With a backlog, `Log` runs `Append` before `Drain`; if `Append` throws (spool directory not
       creatable, no permission, disk full) it never reaches `Drain`/`TryForward`, so a recovered sink

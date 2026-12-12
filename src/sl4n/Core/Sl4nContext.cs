@@ -77,8 +77,10 @@ public static class Sl4nContext
 
     /// <summary>
     /// The headers to attach to an outgoing call so the context survives the process boundary,
-    /// named as <paramref name="target"/> declares. Only fields present in the current context are
-    /// returned; an unknown target yields an empty result.
+    /// named as <paramref name="target"/> declares. Only fields that have a value in the current
+    /// context are returned: a field set to <c>null</c>, or whose text is <c>null</c>, is left out
+    /// (as in the Node reference), never thrown — propagation must not break the caller's own call.
+    /// An unknown target yields an empty result.
     /// </summary>
     /// <param name="target">Which <see cref="ContextConfig.Outbound"/> map to apply, e.g. <c>"http"</c>.</param>
     /// <param name="config">The context configuration.</param>
@@ -91,10 +93,20 @@ public static class Sl4nContext
         if (!config.Outbound.TryGetValue(target, out Dictionary<string, string>? targetMap))
             return ImmutableDictionary<string, string>.Empty;
 
-        return targetMap
-            .Where(e => ctx.ContainsKey(e.Key))
-            .ToImmutableDictionary(e => e.Value, e => ctx[e.Key]!.ToString()!);
+        ImmutableDictionary<string, string>.Builder headers = ImmutableDictionary.CreateBuilder<string, string>();
+        foreach (KeyValuePair<string, string> e in targetMap)
+        {
+            string? text = HeaderText(ctx, e.Key);
+            if (text is null) continue;
+            headers[e.Value] = text;
+        }
+        return headers.ToImmutable();
     }
+
+    // The value of a context field as header text; null when the field is absent, null, or its
+    // text is null. Pure.
+    private static string? HeaderText(ImmutableDictionary<string, object?> ctx, string field) =>
+        ctx.TryGetValue(field, out object? value) ? value?.ToString() : null;
 
     internal static void Restore(ImmutableDictionary<string, object?> previous) =>
         _store.Value = previous;
