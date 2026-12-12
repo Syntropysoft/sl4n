@@ -142,17 +142,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # the ratchet needs history: merge-base and the previous commit
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: chasis-check
-        run: node scripts/chasis-check.mjs
-
-      - name: contexto-check
-        run: node scripts/contexto-check.mjs
+      # chasis-check, contexto-check, perfil-check, docs-linkcheck and docs-ratchet with a ratchet
+      # against the base: red only for what this branch breaks. Exit 2 = could not measure, and
+      # that is not green either.
+      - name: Chasis gates (ratchet against the base)
+        run: node scripts/chasis-ci.mjs --base "origin/${{ github.base_ref || github.ref_name }}"
 
       - name: Specs of the chasis gates
-        run: node --test scripts/chasis-check.spec.mjs scripts/contexto-check.spec.mjs scripts/pre-commit.spec.mjs
+        run: node --test scripts/*.spec.mjs

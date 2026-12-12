@@ -6,6 +6,8 @@ per the library convention — commits go to develop, not main).
 
 Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, AOT-compatible.
 
+The rest of the repo's documentation is indexed in [docs/INDEX.md](docs/INDEX.md).
+
 ---
 
 ## Where sl4n already has parity (do NOT re-port)

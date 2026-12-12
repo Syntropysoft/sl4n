@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// chasis-kit v17
+// chasis-kit v24
 /**
  * contexto-check — el gate de la CAPA DE REGLAS del agente (.cursor/rules/ y .claude/rules/).
  *
@@ -24,6 +24,19 @@
  *   E · SIN MINAR   — un `{{…}}` o un bloque `<!-- MINAR` fuera de un code fence es un hueco del
  *                    molde que nadie rellenó: el agente lo completa con el ejemplo y lo obedece
  *                    como si fuera del repo (M4 del análisis 2026-10-17; v17).
+ *                    Los huecos de EJECUCIÓN de los templates son `<<…>>` (v21, diseño corte 1 §3): los
+ *                    rellena `x-plan` en cada corrida, y E no los toma por hueco sin minar.
+ *   F · RUTA MUERTA — una regla de Claude con `paths:` cuyo glob no matchea ningún archivo EN GIT
+ *                    nunca entra a una sesión: es una regla muerta (corte 1 paso 3, 2026-12-10).
+ *
+ * Las SKILLS de Claude (`.claude/skills/<skill>/SKILL.md`) entran sólo a A y E (v24, corte 1 paso 4): son
+ * punteros a `chasis/procedimientos/`, y un puntero que miente o un `{{…}}` que quedó hacen que el
+ * agente siga un procedimiento que no existe o rellene el hueco con el ejemplo. No entran a B, C,
+ * D ni F: comparten el gate de salida a propósito, y su frontmatter es otro contrato.
+ *
+ * D exime a las reglas GENERADAS por `perfil-check --render` (llevan la marca «GENERADO por»): la
+ * `.md` de Claude y la `.mdc` de Cursor salen del mismo render, así que no son dos fuentes de
+ * verdad sino dos salidas de una. Las escritas a mano siguen bajo D (v23).
  *
  * El criterio de existencia es GIT, no el disco (v17, M3): lo que está en disco pero no en el
  * índice no existe para el clon de al lado — exactamente la regla que `chasis-check` ya aplica.
@@ -45,8 +58,8 @@ try {
 
 // ── capa de reglas: los dos layouts conocidos ─────────────────────────────────────────
 const CAPAS = [
-  { dir: '.cursor/rules', ext: '.mdc', frontmatter: true },
-  { dir: '.claude/rules', ext: '.md', frontmatter: false },
+  { dir: '.cursor/rules', ext: '.mdc', frontmatter: true, paths: false },
+  { dir: '.claude/rules', ext: '.md', frontmatter: false, paths: true },
 ];
 const reglas = [];
 for (const capa of CAPAS) {
@@ -54,6 +67,14 @@ for (const capa of CAPAS) {
   if (!existsSync(abs)) continue;
   for (const f of readdirSync(abs)) {
     if (f.endsWith(capa.ext)) reglas.push({ ...capa, file: path.join(capa.dir, f), base: f });
+  }
+}
+// skills de Claude: una carpeta por skill, con SKILL.md adentro
+const SKILLS_DIR = path.join(ROOT, '.claude', 'skills');
+if (existsSync(SKILLS_DIR)) {
+  for (const d of readdirSync(SKILLS_DIR, { withFileTypes: true })) {
+    const rel = `.claude/skills/${d.name}/SKILL.md`;
+    if (d.isDirectory() && existsSync(path.join(ROOT, rel))) reglas.push({ dir: '.claude/skills', ext: '.md', frontmatter: false, paths: false, soloAE: true, file: rel, base: `${d.name}/SKILL.md` });
   }
 }
 if (reglas.length === 0) {
@@ -96,6 +117,19 @@ const punteros = []; // A
 const huerfanas = []; // B
 const entrada = []; // C
 const sinMinar = []; // E
+const muertas = []; // F
+const ES_GENERADO = /GENERADO por node scripts\/perfil-check\.mjs/;
+// glob mínimo: `**`, `*`, `?`, `{a,b}` — el mismo de perfil-check; sin dependencias.
+const globARegex = (g) => new RegExp(`^${g
+  .replace(/[.+^$()|[\]\\]/g, '\\$&')
+  .replace(/\{([^}]+)\}/g, (_, alts) => `(?:${alts.split(',').map((a) => a.trim()).join('|')})`)
+  .replace(/\*\*\//g, '\u0000')
+  .replace(/\*\*/g, '\u0001')
+  .replace(/\*/g, '[^/]*')
+  .replace(/\?/g, '[^/]')
+  .replace(/\u0000/g, '(?:.*/)?')
+  .replace(/\u0001/g, '.*')}$`);
+const ARCHIVOS_EN_GIT = [...EN_GIT].filter((f) => !DIRS_EN_GIT.has(f));
 const vistos = new Map(); // D: líneaNormalizada → Set<archivo>
 const nombresReglas = new Set(reglas.map((r) => r.base));
 
@@ -114,6 +148,21 @@ for (const regla of reglas) {
     if (always && globs) entrada.push({ file: regla.file, motivo: 'alwaysApply:true Y globs — dos modos de entrada a la vez; Cursor ignora los globs y la regla parece de zona sin serlo' });
     if (!always && !globs && !desc) entrada.push({ file: regla.file, motivo: 'sin alwaysApply, sin globs y sin description — esta regla NUNCA entra a una sesión' });
   }
+  // ── F · `paths` de Claude: cada glob tiene que matchear algo en git ─────────────────
+  if (regla.paths && fm) {
+    const f = fm[1];
+    const inline = f.match(/^paths:\s*\[([^\]]*)\]/m)?.[1];
+    const lista = inline !== undefined
+      ? inline.split(',').map((x) => x.trim().replace(/^["']|["']$/g, '')).filter(Boolean)
+      : (f.match(/^paths:\s*$([\s\S]*?)(?=^\S|$(?![\r\n]))/m)?.[1] ?? '').split('\n').map((l) => l.match(/^\s+-\s*["']?([^"']+?)["']?\s*$/)?.[1]).filter(Boolean);
+    const comaSuelta = !inline && lista.length === 0 ? f.match(/^paths:\s*(.+)$/m)?.[1] : null;
+    const globs = comaSuelta ? comaSuelta.split(',').map((x) => x.trim().replace(/^["']|["']$/g, '')) : lista;
+    for (const g of globs) {
+      const re = globARegex(g);
+      if (!ARCHIVOS_EN_GIT.some((a) => re.test(a))) muertas.push({ file: regla.file, glob: g });
+    }
+  }
+  const generada = ES_GENERADO.test(texto);
 
   const sinFences = cuerpo.replace(/```[\s\S]*?```/g, '');
   const lineas = sinFences.split('\n');
@@ -131,7 +180,7 @@ for (const regla of reglas) {
     // ── D · árbitro: línea idéntica en dos reglas ───────────────────────────────────
     const estructuraDeTabla = ES_SEPARADOR.test(linea) || ES_SEPARADOR.test(lineas[i + 1] ?? '');
     const norm = linea.replace(/[`*_>#❌✅·—-]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-    if (norm.length >= 45 && !estructuraDeTabla) {
+    if (norm.length >= 45 && !estructuraDeTabla && !generada && !regla.soloAE) {
       if (!vistos.has(norm)) vistos.set(norm, new Set());
       vistos.get(norm).add(regla.file);
     }
@@ -162,7 +211,8 @@ for (const regla of reglas) {
 const duplicadas = [...vistos.entries()].filter(([, files]) => files.size >= 2);
 
 // ── informe ───────────────────────────────────────────────────────────────────────────
-console.log(`contexto-check · raíz: ${ROOT} · ${reglas.length} regla(s)`);
+const nSkills = reglas.filter((r) => r.soloAE).length;
+console.log(`contexto-check · raíz: ${ROOT} · ${reglas.length - nSkills} regla(s)${nSkills ? ` · ${nSkills} skill(s)` : ''}`);
 
 if (punteros.length) {
   console.log(`\nA · Punteros rotos — rutas o scripts citados que no existen: ${punteros.length}`);
@@ -188,9 +238,15 @@ if (sinMinar.length) {
   console.log('   → el agente rellena el hueco con el ejemplo y lo obedece como si fuera del repo: miná o borrá.');
 }
 
-const total = punteros.length + huerfanas.length + entrada.length + duplicadas.length + sinMinar.length;
+if (muertas.length) {
+  console.log(`\nF · Reglas muertas — \`paths\` que no matchean ningún archivo en git: ${muertas.length}`);
+  for (const m of muertas) console.log(`   ${m.file} → \`${m.glob}\``);
+  console.log('   → esta regla nunca entra a una sesión: corregí el glob, o borrá la regla si la zona ya no existe.');
+}
+
+const total = punteros.length + huerfanas.length + entrada.length + duplicadas.length + sinMinar.length + muertas.length;
 if (total === 0) {
-  console.log(`\n✅ contexto: ${reglas.length} reglas · 0 problemas.`);
+  console.log(`\n✅ contexto: ${reglas.length - nSkills} reglas${nSkills ? ` · ${nSkills} skills` : ''} · 0 problemas.`);
   process.exit(0);
 }
 console.log(`\n❌ contexto: ${total} problema(s).`);

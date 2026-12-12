@@ -1,4 +1,4 @@
-// chasis-kit v15
+// chasis-kit v43
 /**
  * Tests de `chasis-check.mjs` — con `node:test`, contra un repo Git efímero.
  *
@@ -299,5 +299,118 @@ describe('chasis-check', () => {
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stdout, /falta\.md/, 'midió el fixture');
     assert.doesNotMatch(r.stdout, /motor-ventas/, 'NO midió el repo donde vive el script');
+  });
+
+  // ── corte 1 paso 6 (2026-12-10): chasis/ es del chasis ─────────────────────────────────────
+  // El perfil, la fuente de la regla y los procedimientos viven en chasis/. Si git se los traga o
+  // alguien cita un procedimiento que no existe, el agente sigue un texto que para el clon no está.
+  test('17 · chasis/perfil.md que el .gitignore se traga es un huérfano (M3: el criterio es git)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chasis-check-chasis-'));
+    tempDirs.push(dir);
+    git(dir, ['init', '-q']);
+    escribir(dir, '.gitignore', 'chasis/\n');
+    escribir(dir, '.claude/rules/00-chasis.md', '# Chasis\n');
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-qm', 'fixture']);
+    escribir(dir, 'chasis/perfil.md', '# Perfil de `x`\n');
+    escribir(dir, 'chasis/regla/00-siempre.md', '# regla\n');
+    const { code, salida } = correr(dir);
+    assert.equal(code, 1, salida);
+    assert.match(salida, /chasis\/perfil\.md/);
+    assert.match(salida, /chasis\/regla\/00-siempre\.md/);
+  });
+
+  test('18 · un procedimiento citado (`chasis/procedimientos/qa.md`) que no está en git es un puntero roto', () => {
+    const dir = crearFixture({
+      versionados: {
+        '.claude/rules/00-chasis.md': '# Chasis\n\nLas fases: `chasis/procedimientos/dev.md` y `chasis/procedimientos/qa.md`.\n',
+        'chasis/procedimientos/dev.md': '# dev\n',
+      },
+    });
+    const { code, salida } = correr(dir);
+    assert.equal(code, 1, salida);
+    assert.match(salida, /chasis\/procedimientos\/qa\.md/);
+    assert.doesNotMatch(salida, /procedimientos\/dev\.md/);
+  });
+
+  test('19 · repo con chasis/ pero sin .claude/, .cursor/ ni .githooks/ (instalación neutra): SE MIDE, no es código 2', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chasis-check-neutro-'));
+    tempDirs.push(dir);
+    git(dir, ['init', '-q']);
+    escribir(dir, 'chasis/perfil.md', '# Perfil de `x`\n\nVer `chasis/procedimientos/dev.md`.\n');
+    escribir(dir, 'chasis/procedimientos/dev.md', '# dev\n');
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-qm', 'fixture']);
+    const { code, salida } = correr(dir);
+    assert.equal(code, 0, salida);
+    assert.match(salida, /chasis\//);
+  });
+
+  test('20 · un GATE del kit vendored en scripts/ (perfil-check.mjs) tampoco puede denunciarse: sus rutas son lo que mide, no lo que afirma', () => {
+    // Visto en el spec de chasis-ci (2026-12-10): en un repo con scripts/ pero todavía sin chasis/,
+    // B leía `chasis/perfil.md` y `chasis/regla/...` dentro de perfil-check.mjs como punteros rotos.
+    const dir = crearFixture({ versionados: { '.claude/rules/00-chasis.md': '# Chasis\n' } });
+    fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'perfil-check.mjs'), path.join(dir, 'scripts', 'perfil-check.mjs'));
+    // un script del REPO (sin marca del kit) que cita una regla inexistente SÍ es un puntero roto
+    escribir(dir, 'scripts/mio.mjs', '// hook propio\nconst r = ".claude/rules/no-existe.md";\n');
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-qm', 'vendored']);
+    const { code, salida } = correr(dir);
+    assert.equal(code, 1, salida);
+    assert.match(salida, /mio\.mjs → \.claude\/rules\/no-existe\.md/);
+    assert.doesNotMatch(salida, /perfil-check\.mjs/, `un gate del kit no puede ser su propio hallazgo:\n${salida}`);
+  });
+
+  test('21 · .claude/settings.json que el .gitignore se traga es un huérfano: los hooks de Claude cableados ahí no existen para el clon (paso 6c, 2026-12-10)', () => {
+    const dir = crearFixture({ versionados: { '.claude/rules/00-chasis.md': '# Chasis\n' } }, );
+    // la whitelist por DIRECTORIO del fixture (`.claude/*` + `!.claude/rules/`…) se traga un archivo suelto en la raíz de .claude/
+    escribir(dir, '.claude/settings.json', '{ "hooks": {} }\n');
+    escribir(dir, '.claude/settings.local.json', '{}\n'); // local a propósito: no es un hallazgo
+    const { code, salida } = correr(dir);
+    assert.equal(code, 1, salida);
+    assert.match(salida, /\.claude\/settings\.json/);
+    assert.doesNotMatch(salida, /settings\.local\.json/);
+  });
+
+  test('22 · un enlace cuyo destino lleva un hueco `{{…}}` (plantillas de chasis/plantillas/, paso 7) no es un puntero: es un hueco de instalación, y lo vigila docs-linkcheck D; un puntero roto al lado sí sigue siendo rojo', () => {
+    const dir = crearFixture({ versionados: {
+      'chasis/plantillas/indice.md': '# {{REPO}}\n[p]({{PROCESOS}}/README.md) · [perfil](../perfil.md)\n',
+      'chasis/perfil.md': '# perfil\n',
+    } });
+    assert.equal(correr(dir).code, 0, correr(dir).salida);
+    escribir(dir, 'chasis/plantillas/indice.md', '# {{REPO}}\n[p]({{PROCESOS}}/README.md) · [roto](../no-existe.md)\n');
+    git(dir, ['add', '-A']);
+    const { code, salida } = correr(dir);
+    assert.equal(code, 1, salida);
+    assert.match(salida, /no-existe\.md/);
+    assert.doesNotMatch(salida, /\{\{PROCESOS\}\}/);
+  });
+
+  test('23 · una carpeta `chasis/` dentro de otra no es el chasis/ del kit; uno roto de verdad al lado sí (integral-kit-negocio, 2026-12-10)', () => {
+    const dir = crearFixture({ versionados: {
+      '.claude/rules/00-chasis.md': '# Chasis\n',
+      'negocios-ia/chasis/DESIGN.md': '# diseño\n',
+      'docs/a.md': 'El diseño: `negocios-ia/chasis/DESIGN.md` y [x](../negocios-ia/chasis/DESIGN.md).\n',
+    } });
+    assert.equal(correr(dir).code, 0, correr(dir).salida);
+    escribir(dir, 'docs/a.md', 'El diseño: `negocios-ia/chasis/DESIGN.md` y `chasis/no-existe.md`.\n');
+    git(dir, ['add', '-A']);
+    const { code, salida } = correr(dir);
+    assert.equal(code, 1, salida);
+    assert.match(salida, /chasis\/no-existe\.md/);
+    assert.doesNotMatch(salida, /DESIGN\.md/);
+  });
+
+  test('24 · un enlace RELATIVO a otro archivo de .claude/ que no existe → ROJO (hipótesis en Windows: ahí `path.normalize` armaba `.claude\\rules\\…` y el enlace no se revisaba; este spec no lo puede ver en rojo fuera de Windows)', () => {
+    // importador, 2026-12-12: la misma familia que docs-linkcheck 19. El enlace relativo se resuelve con
+    // `path.posix` porque las rutas de git siempre usan `/`. En macOS y Linux este caso es verde con y sin
+    // el arreglo: custodia el comportamiento, no prueba el bug. TODO: validar en Windows.
+    const dir = crearFixture({
+      versionados: { '.claude/rules/00-chasis.md': 'El detalle: [otra](./no-existe.md).\n' },
+    });
+    const { code, salida } = correr(dir);
+    assert.equal(code, 1, salida);
+    assert.match(salida, /\.claude\/rules\/no-existe\.md/);
   });
 });
