@@ -275,8 +275,8 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
             {
                 if (kv.Key == "{OriginalFormat}") { originalFormat = kv.Value as string; continue; }
                 if (_rawDict is not null) _rawDict[kv.Key] = Sanitize(kv.Value);
-                _dict[kv.Key] = Sanitize(_masking.MaskOne(kv.Key, kv.Value));
-                if (!maskable && _masking.HasRuleFor(kv.Key)) maskable = true;
+                _dict[kv.Key] = Sanitize(_masking.MaskOne(kv.Key, kv.Value, out bool hasRule));
+                if (hasRule) maskable = true;
             }
 
             // MEL pre-formats the message with RAW values (Sl4nLogger stores formatter(state)),

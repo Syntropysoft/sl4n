@@ -813,10 +813,12 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       leaks `{OriginalFormat}`.** No reserved-key guard in the worker's state and scope loops.
       `LogInformation("charged {level}", "gold")` emits `level = gold` on an Information entry;
       `BeginScope("Order {OrderId}", 42)` adds `{OriginalFormat} = Order {OrderId}` to every line.
-- [ ] **R12 · A regex timeout is evaluated and reported twice per field.** The worker calls
+- [x] **R12 · A regex timeout is evaluated and reported twice per field.** The worker calls
       `MaskOne` and then `HasRuleFor` on the same key, and timeouts are (rightly) not cached:
       `OnMaskingError` fires twice, `MaskingFailures` counts 2 for one field, and the worker spends
       twice the timeout on it (`^(a+)+$`, 50 ms → 99 ms).
+      **Done (2026-12-12, unreleased):** `MaskingEngine.MaskOne(key, value, out hasRule)` answers both
+      from one evaluation, and the worker uses it. Seen red first (two errors for one field).
 - [ ] **R13 · `DisposeAsync` ignores the host's shutdown timeout.** It awaits the drain loop with no
       bound: a transport stuck in `Log` held dispose for the sink's whole 5 s after `StopAsync` gave up
       at 200 ms. That a permanently hung sink keeps the host from ever exiting is `hipótesis`
@@ -826,9 +828,11 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       `IOptions<Sl4nConfig>.Value.RetentionPolicies["SOX"]` changes the live registry, and can make a
       two-unit policy that skips the startup ambiguity check.
       `Policies_AreCopied_SoTheCallersDictionaryCannotChangeThemLater` only replaces entries.
-- [ ] **R15 · `MaskingEngine(IReadOnlyList<MaskingRule>)` keeps the caller's list.** A rule added to
+- [x] **R15 · `MaskingEngine(IReadOnlyList<MaskingRule>)` keeps the caller's list.** A rule added to
       it after a key's decision was cached never applies to that key. Node clears the cache on
       `addRule`. Copy the list in the constructor.
+      **Done (2026-12-12, unreleased):** the constructor copies the list; the rule set is fixed, as
+      the decision cache assumes (sl4n has no `addRule`). Seen red first.
 - [x] **R16 · The XML doc of `Sl4nDelegatingHandler` shows a registration that throws.**
       `.AddHttpMessageHandler<Sl4nDelegatingHandler>()` → `InvalidOperationException`, since
       `AddSl4n` does not register the handler. The README's lambda form works.
