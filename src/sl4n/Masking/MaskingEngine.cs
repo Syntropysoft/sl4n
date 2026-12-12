@@ -52,7 +52,8 @@ public sealed class MaskingEngine
     /// </summary>
     /// <param name="config">The masking section.</param>
     /// <param name="onMaskingError">Overrides <see cref="MaskingConfig.OnMaskingError"/> when supplied.</param>
-    /// <exception cref="Sl4nConfigurationException">A rule's strategy is not a member of
+    /// <exception cref="Sl4nConfigurationException">A rule has no pattern (missing, empty, or written
+    /// as an array or an object, which binds as none). Or a rule's strategy is not a member of
     /// <see cref="MaskingStrategy"/> — a cast in code. From <c>AddSl4n(IConfiguration)</c> such a
     /// value is rejected earlier, on the text as written. Raised where the services are built, at
     /// host start, never from the logging path.</exception>
@@ -67,7 +68,15 @@ public sealed class MaskingEngine
         for (int i = 0; i < config.Rules.Count; i++)
         {
             MaskingRuleConfig rc = config.Rules[i];
-            if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;
+
+            // A rule with no pattern masks nothing: skipping it left the field it was written for in
+            // clear, with no word (a typo in the key, an array, an empty string). As in Node, a rule
+            // needs a pattern.
+            if (string.IsNullOrWhiteSpace(rc.Pattern))
+                throw new Sl4nConfigurationException(
+                    $"Masking rule {i} has no pattern, so it would mask nothing. Write \"pattern\" as one " +
+                    "regular expression for the field names it covers, e.g. \"^(cvv|cvc)$\". An array, an " +
+                    "object or an empty string binds as no pattern.");
 
             // An undefined strategy has no safe guess: until 1.3.0 it let the value through in clear.
             if (!MaskingRule.IsKnown(rc.Strategy))

@@ -709,12 +709,21 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       (`ContextManager.getPropagationHeaders`: `value !== undefined && value !== null`); a value
       whose `ToString()` is null too. Three tests seen red first (`NullReferenceException`): two on
       `GetPropagationHeaders`, one through `Sl4nDelegatingHandler`, where the call now goes out.
-- [ ] **R3 · A masking rule with no usable `pattern` is dropped and the host starts.**
+- [x] **R3 · A masking rule with no usable `pattern` is dropped and the host starts.**
       `MaskingEngine.cs` (`if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;`);
       `Sl4nConfigurationValidator` never looks at `pattern`. `"patterns"` (typo), `"pattern": [...]`,
       `""` and a rule with no pattern all start the host, and `cvv=123` stays `123`. Node rejects a
       missing or non-string pattern at init (`config.validator.ts`, `validateMaskingRule`). Same class
       as the strategy/spec items fixed «as written» in 1.3.0/1.4.0. No test.
+
+      **Done (2026-12-12, unreleased): rejected, not skipped** — the decision of 2026-12-04 (the
+      declaration is what runs, or the host does not start) applied to the pattern.
+      `MaskingEngine.Create` throws `Sl4nConfigurationException` naming the rule's index for a
+      missing, empty or blank pattern; an array or an object under the key binds as no pattern, so it
+      lands there too. One place covers configuration and code. An empty string is rejected rather
+      than read as Node's match-every-key `new RegExp('')`: a rule that masks every field is never
+      what was meant. `MaskingRulePatternTests`: nine seen red first, plus a control that a rule with
+      a pattern still masks.
 - [ ] **R4 · Logs written after the worker stops vanish with no counter.** Nothing in `src/` calls
       `Writer.Complete()`; `StopAsync` only cancels. In a generic host, a hosted service registered
       before `AddSl4n` stops after the worker, and its stop log, or any line after `RunAsync()`
