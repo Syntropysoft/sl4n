@@ -7,4 +7,5 @@ renamed.
 
 ## Files
 
-- (empty: the first process that comes in is linked here, with one line saying what it is)
+- [publish-release.md](publish-release.md) — how a version reaches nuget.org: prepare, merge, tag,
+  wait for the index, move the validation baseline; who does each step, and the gotchas of 1.5.0.
