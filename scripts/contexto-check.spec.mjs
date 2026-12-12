@@ -1,4 +1,4 @@
-// chasis-kit v17
+// chasis-kit v35
 /**
  * Tests de `contexto-check.mjs` — con `node:test`, contra un repo Git efímero.
  *
@@ -25,8 +25,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+// Una sección del reporte se busca anclada al principio de línea (/^F · /m): la primera línea trae
+// la raíz, un directorio temporal de nombre aleatorio, y uno que termine en la letra de la sección
+// imitaba su encabezado (`…-fixture-mf3GKF · chasis/…`): rojo o verde al azar, 1 de cada ~60 corridas.
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
+// Los casos que prueban el ESPEJO del kit (copiar/ contra su propia plantilla) sólo valen adentro del kit: en un
+// repo instalado, chasis/ y .claude/ son los del repo (integral-kit-negocio, 2026-12-10: 4 casos en rojo). Se
+// saltean diciéndolo, como el caso del hook del kit en pre-commit.spec.
+const EN_EL_KIT = path.basename(REPO_ROOT) === 'copiar' && fs.existsSync(path.join(REPO_ROOT, '..', 'VERSION'));
+const SOLO_KIT = { skip: !EN_EL_KIT && 'prueba el espejo copiar/ del kit: fuera del kit no aplica' };
 const CHECKER = path.join(REPO_ROOT, 'scripts', 'contexto-check.mjs');
 
 const tempDirs = [];
@@ -265,7 +273,7 @@ describe('contexto-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /E · /);
+    assert.match(out, /^E · /m);
     assert.match(out, /\{\{GATE_1/);
   });
 
@@ -282,6 +290,139 @@ describe('contexto-check', () => {
     const dir = crearFixture({
       '.claude/rules/00-chasis.md': ['# Chasis', '', '```', 'gate: {{GATE_1}}', '```', ''].join('\n'),
     });
+    const { code, out } = correr(dir);
+    assert.equal(code, 0, out);
+  });
+
+  // Guarda, no rojo-primero: fija que la distinción del diseño del corte 1 §3 (hueco de INSTALACIÓN
+  // `{{…}}` vs hueco de EJECUCIÓN `<<…>>`) sea la que E implementa. Si alguien amplía E a `<<`,
+  // este caso es el que avisa que los templates de prompt pasaron a ser rojos.
+  test('22 · verde: un `<<…>>` en una regla es un hueco de ejecución, no uno sin minar (corte 1 paso 1, 2026-12-10)', () => {
+    const dir = crearFixture({
+      '.claude/rules/00-chasis.md': ['# Chasis', '', 'El prompt arranca con `# TAREA: <<TASK_ID>>` y lo rellena x-plan.', ''].join('\n'),
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 0, out);
+    assert.doesNotMatch(out, /^E · /m);
+  });
+
+  // ── paso 3 del corte 1 (2026-12-10): reglas de Claude por ruta y reglas generadas ────────────
+  test('23 · rojo F: una regla de Claude con `paths` que no matchea ningún archivo en git es una regla muerta', () => {
+    const dir = crearFixture({
+      'README.md': '# repo\n',
+      '.claude/rules/30-zona-src.md': ['---', 'paths:', '  - "src/**"', '---', '', '# Zona src', 'La forma se lee en los archivos.', ''].join('\n'),
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 1, out);
+    assert.match(out, /^F · /m);
+    assert.match(out, /src\/\*\*/);
+  });
+
+  test('24 · verde F: `paths` que matchea al menos un archivo en git; el glob no se juzga como puntero', () => {
+    const dir = crearFixture({
+      'src/index.ts': 'export {}\n',
+      '.claude/rules/30-zona-src.md': ['---', 'paths:', '  - "src/**/*.ts"', '---', '', '# Zona src', 'La forma se lee en los archivos.', ''].join('\n'),
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 0, out);
+  });
+
+  test('25 · rojo F: `paths` que existe en DISCO pero no en git — para el clon es una regla muerta (M3)', () => {
+    const dir = crearFixture(
+      { 'README.md': '# repo\n', '.claude/rules/30-zona-src.md': ['---', 'paths: ["src/**"]', '---', '', '# Zona', 'Texto.', ''].join('\n') },
+      { sinVersionar: { 'src/index.ts': 'export {}\n' } },
+    );
+    const { code, out } = correr(dir);
+    assert.equal(code, 1, out);
+    assert.match(out, /^F · /m);
+  });
+
+  test('26 · verde D: dos reglas GENERADAS por el mismo render (Claude y Cursor) no son dos fuentes de verdad', () => {
+    const cuerpo = ['', '# Chasis', '', '- ❌ NEVER dar por hecha una tarea porque compila. ✅ ALWAYS correr el gate y pegar el resultado.', ''].join('\n');
+    const marca = '<!-- chasis-kit v23 · GENERADO por node scripts/perfil-check.mjs --render desde chasis/regla/00-siempre.md y chasis/perfil.md. No editar a mano. -->';
+    const dir = crearFixture({
+      '.claude/rules/00-chasis.md': marca + cuerpo,
+      '.cursor/rules/00-chasis.mdc': ['---', 'description: chasis', 'alwaysApply: true', '---', marca].join('\n') + cuerpo,
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 0, out);
+  });
+
+  test('27 · rojo D sigue: la misma línea en dos reglas escritas A MANO sí son dos fuentes de verdad', () => {
+    const cuerpo = ['# Chasis', '', '- ❌ NEVER dar por hecha una tarea porque compila. ✅ ALWAYS correr el gate y pegar el resultado.', ''].join('\n');
+    const dir = crearFixture({
+      '.claude/rules/00-chasis.md': cuerpo,
+      '.cursor/rules/00-chasis.mdc': ['---', 'description: chasis', 'alwaysApply: true', '---', ''].join('\n') + cuerpo,
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 1, out);
+    assert.match(out, /^D · /m);
+  });
+
+  test('28 · verde F: `.claude/**` (doble asterisco al final) matchea la propia regla en git — el glob del render (bug visto end-to-end, 2026-12-10)', () => {
+    const dir = crearFixture({
+      '.claude/rules/10-skills.md': ['---', 'paths:', '  - ".claude/**"', '  - "chasis/**"', '---', '', '# Capa del agente', 'Texto.', ''].join('\n'),
+      'chasis/perfil.md': '# perfil\n',
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 0, out);
+  });
+
+  // ── paso 4 del corte 1 (2026-12-10): las skills de Claude entran a A y E ────────────────────
+  // Son punteros a chasis/procedimientos/: si el puntero miente o les quedó un {{…}}, el agente
+  // sigue un procedimiento que no existe o rellena el hueco con el ejemplo (M4, M7).
+  const SKILL = (cuerpo) => ['---', 'name: x-dev', 'description: implementar. Dispara con "/x-dev", "implementá".', '---', '', '# /x-dev', '', cuerpo, ''].join('\n');
+  test('29 · rojo A: una skill que apunta a un procedimiento que no existe en git', () => {
+    const dir = crearFixture({
+      'chasis/perfil.md': '# perfil\n',
+      '.claude/rules/00-chasis.md': '# Chasis\n',
+      '.claude/skills/x-dev/SKILL.md': SKILL('Seguí `chasis/procedimientos/dev.md` tal cual.'),
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 1, out);
+    assert.match(out, /^A · /m);
+    assert.match(out, /skills\/x-dev\/SKILL\.md/);
+  });
+
+  test('30 · rojo E: una skill con un `{{…}}` sin minar', () => {
+    const dir = crearFixture({
+      '.claude/rules/00-chasis.md': '# Chasis\n',
+      '.claude/skills/x-dev/SKILL.md': SKILL('Leer la ficha en `{{FUENTE_DE_ESTADO}}`.'),
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 1, out);
+    assert.match(out, /^E · /m);
+  });
+
+  test('31 · verde: skill puntero a un procedimiento que existe; D no compara skills entre sí (comparten el gate a propósito)', () => {
+    const gate = 'El gate de salida es el del procedimiento; se pega lleno, no se resume. Lo que rige por supuesto se dice.';
+    const dir = crearFixture({
+      'chasis/perfil.md': '# perfil\n',
+      'chasis/procedimientos/dev.md': '# dev\n',
+      'chasis/procedimientos/plan.md': '# plan\n',
+      '.claude/rules/00-chasis.md': '# Chasis\n',
+      '.claude/skills/x-dev/SKILL.md': SKILL(`Seguí \`chasis/procedimientos/dev.md\`. ${gate}`),
+      '.claude/skills/x-plan/SKILL.md': SKILL(`Seguí \`chasis/procedimientos/plan.md\`. ${gate}`).replace('x-dev', 'x-plan'),
+    });
+    const { code, out } = correr(dir);
+    assert.equal(code, 0, out);
+  });
+
+  test('32 · el espejo del kit: sus skills, procedimientos, reglas generadas y docs del agente pasan juntos', SOLO_KIT, () => {
+    const archivos = {};
+    const copiar = (sub, filtro) => {
+      const base = path.join(REPO_ROOT, sub);
+      if (!fs.existsSync(base)) return;
+      for (const f of fs.readdirSync(base, { recursive: true })) {
+        const abs = path.join(base, f);
+        if (fs.statSync(abs).isFile() && filtro(f)) archivos[`${sub}/${f}`] = fs.readFileSync(abs, 'utf8');
+      }
+    };
+    copiar('.claude', (f) => /\.(md|mdc)$/.test(f));
+    copiar('.cursor', (f) => /\.mdc$/.test(f));
+    copiar('chasis', (f) => /\.md$/.test(f));
+    copiar('scripts', (f) => /\.mjs$/.test(f));
+    const dir = crearFixture({ ...archivos, 'package.json': JSON.stringify({ scripts: { test: 'node --test' } }) });
     const { code, out } = correr(dir);
     assert.equal(code, 0, out);
   });

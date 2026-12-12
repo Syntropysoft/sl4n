@@ -1,4 +1,4 @@
-// chasis-kit v19
+// chasis-kit v40
 /**
  * Tests de las redes del pre-commit — `.githooks/chasis-pre-commit` — con `node:test`, contra un
  * repo Git efímero con un `scripts/chasis-check.mjs` STUB que sale con el código que el caso pida.
@@ -66,12 +66,13 @@ function escribir(dir, rel, contenido) {
 // Repo con las redes del kit, un pre-commit que las invoca y un chasis-check stub que sale
 // `codigoStub` y deja su marca. `hook: 'ajeno'` (default) = hook propio del repo que llama a las
 // redes con `argsRedes`; `hook: 'kit'` = el `.githooks/pre-commit` del kit tal cual.
-function crearFixture({ codigoStub = 1, conDevelop = false, hook = 'ajeno', argsRedes = '' } = {}) {
+function crearFixture({ codigoStub = 1, conDevelop = false, hook = 'ajeno', argsRedes = '', perfilStub = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pre-commit-fixture-'));
   tempDirs.push(dir);
   git(dir, ['init', '-q', '-b', 'main']);
   escribir(dir, 'scripts/chasis-check.mjs', `process.stderr.write("STUB chasis-check corrio\\n"); process.exit(${codigoStub});\n`);
   escribir(dir, 'README.md', 'base\n');
+  if (perfilStub !== null) escribir(dir, 'scripts/perfil-check.mjs', `process.stderr.write("STUB perfil-check corrio\\n"); process.exit(${perfilStub});\n`);
   fs.mkdirSync(path.join(dir, '.githooks'));
   fs.copyFileSync(REDES, path.join(dir, '.githooks/chasis-pre-commit'));
   if (hook === 'kit') fs.copyFileSync(HOOK_KIT, path.join(dir, '.githooks/pre-commit'));
@@ -122,6 +123,25 @@ describe('pre-commit — redes del kit (chasis-pre-commit)', () => {
     const { paso, err } = commitear(dir, 'src/index.ts', 'export {}\n');
     assert.equal(paso, true, err);
     assert.doesNotMatch(err, /STUB chasis-check corrio/);
+  });
+
+  test('21 · bloquea: un commit que sólo BORRA un procedimiento de chasis/ dispara chasis-check (en v39 PASABA: el puntero de x-plan quedó roto)', () => {
+    const dir = crearFixture({ codigoStub: 1 });
+    escribir(dir, 'chasis/procedimientos/plan.md', '# plan\n');
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-qm', 'procedimiento', '--no-verify']);
+    git(dir, ['rm', '-q', 'chasis/procedimientos/plan.md']);
+    const r = spawnSync('git', [...GIT_CFG, 'commit', '-qm', 'borra plan.md'], { cwd: dir, encoding: 'utf8' });
+    assert.notEqual(r.status, 0, r.stderr);
+    assert.match(r.stderr, /STUB chasis-check corrio/);
+    assert.match(r.stderr, /chasis-check en rojo/);
+  });
+
+  test('22 · bloquea: un .md fuera de las carpetas del chasis dispara chasis-check — B mira los punteros citados desde cualquier archivo', () => {
+    const dir = crearFixture({ codigoStub: 1 });
+    const { paso, err } = commitear(dir, 'docs/guia.md', 'ver `chasis/procedimientos/no-existe.md`\n');
+    assert.equal(paso, false, err);
+    assert.match(err, /STUB chasis-check corrio/);
   });
 
   test('5 · bloquea: commit sobre main cuando existe develop (la guarda global que el chasis desplaza)', () => {
@@ -178,6 +198,98 @@ describe('pre-commit — redes del kit (chasis-pre-commit)', () => {
     const { paso, err } = commitear(dir, 'src/index.ts', 'export {}\n');
     assert.equal(paso, false, err);
     assert.match(err, /argumento desconocido/);
+  });
+});
+
+describe('pre-commit — redes 4 y 5 (corte 1 paso 6, 2026-12-10)', () => {
+  test('14 · bloquea: chasis/ stageado dispara perfil-check (red 4) y un 1 frena el commit', () => {
+    const dir = crearFixture({ codigoStub: 0, perfilStub: 1 });
+    const { paso, err } = commitear(dir, 'chasis/perfil.md', '# Perfil\n');
+    assert.equal(paso, false, err);
+    assert.match(err, /STUB perfil-check corrio/);
+  });
+
+  test('15 · la red 4 también se dispara al tocar una regla generada (.claude/rules, .cursor/rules): D tiene que mirarla', () => {
+    const dir = crearFixture({ codigoStub: 0, perfilStub: 1 });
+    const { paso, err } = commitear(dir, '.cursor/rules/00-chasis.mdc', '# a mano\n');
+    assert.equal(paso, false, err);
+    assert.match(err, /STUB perfil-check corrio/);
+  });
+
+  test('15b · la red 4 se dispara al tocar una skill (.claude/skills): F compara su frontmatter con P17 (anexo §8)', () => {
+    const dir = crearFixture({ codigoStub: 0, perfilStub: 1 });
+    const { paso, err } = commitear(dir, '.claude/skills/x-plan/SKILL.md', '---\nname: x-plan\nmodel: opus\n---\n');
+    assert.equal(paso, false, err);
+    assert.match(err, /STUB perfil-check corrio/);
+  });
+
+  test('16 · pasa sin correr: un commit en src/ no dispara la red 4; sin perfil-check.mjs la red se declara ausente, no finge', () => {
+    const dir = crearFixture({ codigoStub: 0, perfilStub: 1 });
+    const { paso, err } = commitear(dir, 'src/index.ts', 'export {}\n');
+    assert.equal(paso, true, err);
+    assert.doesNotMatch(err, /STUB perfil-check corrio/);
+  });
+
+  test('19 · bloquea: un commit que toca scripts/ corre los specs (red 6) y uno en rojo lo frena; en src/ no corren (revisión 2026-12-11, hallazgo 3)', () => {
+    const dir = crearFixture({ codigoStub: 0 });
+    const rojo = "import { test } from 'node:test';\ntest('el spec del fixture', () => { throw new Error('ROJO'); });\n";
+    const a = commitear(dir, 'scripts/x.spec.mjs', rojo);
+    assert.equal(a.paso, false, a.err);
+    assert.match(a.err, /not ok .*el spec del fixture/);
+    assert.match(a.err, /specs en rojo/);
+    git(dir, ['reset', '-q']);
+    const verde = "import { test } from 'node:test';\ntest('el spec del fixture', () => {});\n";
+    const b = commitear(dir, 'scripts/x.spec.mjs', verde);
+    assert.equal(b.paso, true, b.err);
+    escribir(dir, 'scripts/x.spec.mjs', rojo); // rojo en el árbol, pero el commit no toca scripts/
+    const c = commitear(dir, 'src/index.ts', 'export {}\n');
+    assert.equal(c.paso, true, c.err);
+    assert.doesNotMatch(c.err, /specs en rojo/);
+  });
+
+  test('20 · los specs corren sin las GIT_* del commit en curso: un spec que arma su repo efímero no escribe en el índice de este commit', () => {
+    const dir = crearFixture({ codigoStub: 0 });
+    // Lo que hacen los specs del chasis: un repo efímero con su propio commit.
+    const efimero = [
+      "import { test } from 'node:test';", "import { execFileSync } from 'node:child_process';",
+      "import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';",
+      "test('repo efímero', () => {",
+      "  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'efimero-'));",
+      "  const g = (a) => execFileSync('git', ['-c', 'user.email=e@e', '-c', 'user.name=e', '-c', 'commit.gpgsign=false', ...a], { cwd: d, stdio: 'pipe' });",
+      "  g(['init', '-q']); fs.writeFileSync(path.join(d, 'efimero.txt'), 'x'); g(['add', '-A']); g(['commit', '-qm', 'e']);",
+      "  fs.rmSync(d, { recursive: true, force: true });",
+      "});", '',
+    ].join('\n');
+    assert.equal(commitear(dir, 'scripts/efimero.spec.mjs', efimero).paso, true);
+    // `commit -a` (y `commit <ruta>`) le pasa al hook un GIT_INDEX_FILE ABSOLUTO (medido; el commit común lo pasa
+    // relativo y no se nota): heredado, el `git add` del repo efímero escribiría en el índice de este commit.
+    escribir(dir, 'scripts/efimero.spec.mjs', efimero + '// otra vuelta\n');
+    const r = spawnSync('git', [...GIT_CFG, 'commit', '-qam', 'toca el spec con -a'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const enElCommit = git(dir, ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n');
+    assert.deepEqual(enElCommit, ['scripts/efimero.spec.mjs'], 'el índice del commit no se contaminó con el del repo efímero');
+    assert.equal(git(dir, ['status', '--porcelain']), '', 'ni quedó nada colgado en el árbol');
+  });
+
+  test('17 · bloquea: un archivo stageado > 10 MB es rojo (red 5, P11) — git no es el lugar de un binario', () => {
+    const dir = crearFixture({ codigoStub: 0 });
+    const grande = Buffer.alloc(10 * 1024 * 1024 + 1, 0);
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'assets/dump.bin'), grande);
+    git(dir, ['add', 'assets/dump.bin']);
+    const r = spawnSync('git', [...GIT_CFG, 'commit', '-qm', 'binario'], { cwd: dir, encoding: 'utf8' });
+    assert.notEqual(r.status, 0, r.stderr);
+    assert.match(r.stderr, /10 MB/);
+    assert.match(r.stderr, /assets\/dump\.bin/);
+  });
+
+  test('18 · pasa: un archivo de 1 MB no es un binario grande', () => {
+    const dir = crearFixture({ codigoStub: 0 });
+    fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'assets/logo.bin'), Buffer.alloc(1024 * 1024, 1));
+    git(dir, ['add', 'assets/logo.bin']);
+    const r = spawnSync('git', [...GIT_CFG, 'commit', '-qm', 'chico'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
   });
 });
 

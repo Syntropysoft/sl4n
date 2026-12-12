@@ -57,6 +57,13 @@ for p in "${PROJECTS[@]}"; do
 done
 ok "packed: $(cd "$FEED" && ls ./*.nupkg | xargs -n1 basename | tr '\n' ' ')"
 
+# The SL4N001 analyzer is not a package of its own: it rides inside sl4n's .nupkg.
+# (listed into a variable: grep -q on a pipe exits early and pipefail reads unzip's SIGPIPE.)
+listing="$(unzip -l "$FEED/sl4n.$version.nupkg")"
+grep -q "analyzers/dotnet/cs/sl4n.Analyzers.dll" <<<"$listing" \
+  || die "sl4n.$version.nupkg does not carry analyzers/dotnet/cs/sl4n.Analyzers.dll"
+ok "the SL4N001 analyzer is in sl4n.$version.nupkg"
+
 step "publish the consumer with Native AOT ($rid), packages from the feed only"
 dotnet publish "$CONSUMER/sl4n.PackageTest.csproj" -c Release -r "$rid" -o "$out" \
   -p:Sl4nVersion="$version" --nologo -v quiet \
@@ -71,6 +78,17 @@ for p in "${PROJECTS[@]}"; do
   grep -q "local-feed" "$metadata" || die "$p $version was restored from somewhere other than the local feed: $(cat "$metadata")"
 done
 ok "the three restored from local-feed into an isolated packages folder"
+
+# The analyzer has to fire in a consumer, not just be in the package: a template with {level}
+# must fail the build with SL4N001.
+step "the SL4N001 analyzer fails a consumer that logs under a reserved name"
+if canary="$(dotnet build "$CONSUMER/sl4n.PackageTest.csproj" -c Release \
+      -p:Sl4nVersion="$version" -p:Sl4nReservedCanary=true --nologo 2>&1)"; then
+  die "the consumer built with a {level} placeholder: SL4N001 did not fire"
+fi
+grep -q "error SL4N001" <<<"$canary" \
+  || die "the canary build failed, but not with SL4N001: $(grep -m3 ' error ' <<<"$canary" || true)"
+ok "SL4N001 fired in the consumer"
 
 step "execute the AOT binary"
 "$out/sl4n.PackageTest" "$version" || die "the packaged consumer ran and FAILED its own assertions"

@@ -10,23 +10,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" Version="6.0.0" />
-    <PackageReference Include="FluentAssertions" Version="6.12.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.0" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
-    <PackageReference Include="xunit" Version="2.5.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1" />
+    <PackageReference Include="FluentAssertions" Version="7.2.2" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.34" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>
 
-  <ItemGroup>
-    <!-- Transitive pins: the versions these packages bring in carry High advisories, and the CI
-         fails on any (ci.yml, "Vulnerable packages"). System.Text.Json 8.0.0 comes through
-         Microsoft.AspNetCore.Mvc.Testing; System.Net.Http and System.Text.RegularExpressions 4.3.0
-         through xunit → NETStandard.Library 1.6.1. Drop a pin once its parent brings a fixed one. -->
-    <PackageReference Include="System.Net.Http" Version="4.3.4" />
-    <PackageReference Include="System.Text.Json" Version="8.0.6" />
-    <PackageReference Include="System.Text.RegularExpressions" Version="4.3.1" />
-  </ItemGroup>
 
   <ItemGroup>
     <Using Include="Xunit" />
@@ -40,6 +32,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\sl4n\sl4n.csproj" />
+    <!-- A plain reference, to test the analyzer: it is not run on this project. -->
+    <ProjectReference Include="..\..\src\sl4n.Analyzers\sl4n.Analyzers.csproj" />
     <ProjectReference Include="..\..\src\sl4n.AspNetCore\sl4n.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\sl4n.Testing\sl4n.Testing.csproj" />
   </ItemGroup>

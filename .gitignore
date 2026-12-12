@@ -29,5 +29,9 @@ Thumbs.db
 # Test results
 TestResults/
 
-# Internal docs
-docs/
+# docs/ se versiona desde 2026-12-12: es la bóveda del chasis (INDEX, PROCESSES), como en
+# SyntropyLog. Hasta entonces estaba ignorada («Internal docs») y nada de lo escrito ahí existía para nadie.
+
+# .claude/ se versiona (reglas, skills x-*, agente, hooks, settings.json). Sólo queda fuera lo de
+# cada máquina: los permisos locales. El estado de los hooks vive en .git/chasis/.
+.claude/settings.local.json

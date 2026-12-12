@@ -77,7 +77,7 @@ gate_chasis() {
     printf '  node scripts/chasis-check.mjs && node scripts/contexto-check.mjs\n' >&2
     return 0
   fi
-  for check in chasis-check contexto-check; do
+  for check in chasis-check contexto-check perfil-check docs-linkcheck; do
     [ -f "scripts/$check.mjs" ] || continue
     step "$check"
     rc=0

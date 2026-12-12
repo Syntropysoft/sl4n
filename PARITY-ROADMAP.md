@@ -6,6 +6,8 @@ per the library convention — commits go to develop, not main).
 
 Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, AOT-compatible.
 
+The rest of the repo's documentation is indexed in [docs/INDEX.md](docs/INDEX.md).
+
 ---
 
 ## Where sl4n already has parity (do NOT re-port)
@@ -39,6 +41,17 @@ Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, A
   configuration keys are case-insensitive and any case still names one strategy, and a rule
   with no `strategy` runs `FullMask` (over-masks; documented on `MaskingRuleConfig`). Everything
   else matches: one name or the host does not start (2026-12-04, PR #22).
+- **Two context fields mapped to one outbound name stop the host.** JS builds the headers with
+  `result[wireName] = …`, so the last field wins and nothing says so. sl4n rejects the map at
+  startup (`Sl4nOptionsValidator`, names compared ignoring case): a map that sends two fields to
+  one name does not do what it says (2026-12-12, Gabriel, R6).
+- **A non-finite number is written as a string.** JS's `JSON.stringify` turns `NaN` and `±Infinity`
+  into `null`, losing the value. sl4n writes `"NaN"`, `"Infinity"`, `"-Infinity"` (fixed names,
+  never culture-rendered) on stdout and in the durable spool (2026-12-12, Gabriel, R8).
+- **Reserved field names are caught by the compiler.** Node rejects a reserved name in `withMeta`
+  by throwing at the call site; .NET cannot throw on the log path, so SL4N001 fails the build on a
+  constant template, and at run time the framework's value wins and the user's is dropped, counted
+  and reported once per name (2026-12-12, Gabriel, R11).
 
 ---
 
@@ -480,6 +493,42 @@ listed here so they live in the roadmap like everything else:
 - [ ] **Hot reconfiguration** — no `IOptionsMonitor` wiring; MEL supports it natively. Evaluate
       hot-changing level/matrix (JS has runtime reconfiguration; Logback gives the JVM port `scan`
       for free).
+
+**Unregistered until 2026-12-05** — found comparing sl4n 1.4.0 with SyntropyLog 2.1.0 (its
+`llms.txt`, and the source cited in each item). Searched for in sl4n's `src/`, this file and the
+README: none of the four was there. Each is either a gap to close or a salvedad to declare — **open
+boundary, the maintainer's call**; until decided, they are divergences, now registered.
+
+- [ ] **`service` on every entry.** JS stamps `service` with the logger's name, which for the
+      `default` route is `logger.serviceName` (`'unknown-service'` when unset) —
+      `LoggerFactory.ts` (`serviceName`, `loggerName`), `Logger.ts` (`service: this.name`), and
+      `service` is a reserved `withMeta` field. sl4n emits MEL's `category` (the logger category,
+      usually a type name) and nothing names the service. Candidates: a `ServiceName` option
+      stamped by the worker, or declare that the host's own enrichment (resource attributes, the
+      environment) owns it.
+- [ ] **Serialization caps: string length and depth.** JS defaults `maxStringLength: 300` and
+      `maxDepth: 10` (`constants.ts`, `DEFAULT_VALUES`). The 300-character cut is applied by the
+      native addon (`process_string` → `truncate`, `syntropylog-native/src/lib.rs`); in the pure-JS
+      pipeline `maxStringLength` is passed into the sanitization context and no use of it was found
+      in `src/` — a native/JS divergence in the reference itself, to report there. The depth cap is
+      applied on both paths (`DataSanitizer.ts`). sl4n cuts nothing: `Sanitizer` only strips
+      control characters and ANSI, so a 1 MB string goes out whole. Depth matters less here — values
+      are not walked (nested masking is a salvedad, *Phase 4*) — but the string cap does: it bounds
+      what one field can cost a sink.
+- [ ] **Durable delivery with retries and a DLQ.** JS's `DurableAdapterTransport` buffers
+      (`bufferSize` 1000), retries with exponential backoff (`maxRetries` 5, 100 ms → 30 s), hands
+      what it gives up on to `onDrop(entry, reason)` — the DLQ — can persist to `persistPath`, and by
+      default takes the durable path only for entries that carry a retention class
+      (`durableOnlyForRetention: true`) — `DurableAdapterTransport.ts`. sl4n's
+      `DurableFileTransport` is another design: a disk buffer that spools only during an outage and
+      empties itself (*Phase 4*), with no retry budget, no backoff, no drop callback and no
+      retention filter. Decide whether that design is the salvedad or the retries/DLQ are a gap.
+- [ ] **Transport routing by logger and per call.** JS routes by logger name
+      (`logger.transports` keys are routes; `getLogger('audit')` uses the `audit` route) and lets
+      one call change its sinks: `override(...)`, `add(...)`, `remove(...)` (`Logger.ts`). sl4n
+      sends every entry to every registered `ITransport` (the `Unmasked` keyed sink aside). MEL
+      already routes by category with provider filters, which may be the .NET answer — if so, it
+      is a salvedad to write down, not something to port.
 - [x] **Masking fixture (stretch)** — sl4n's strategy-enum model predates the canonical `MaskSpec`;
       it does NOT run the shared 17-case `mask-parity-cases.json` that JS/Python/Rust/JVM assert.
       Migrating to `MaskSpec` would put the whole family on one correctness contract.
@@ -637,6 +686,225 @@ cfg.LoggingMatrix = new MatrixBuilder()
 **Invariant:** `level`/`category`/`message`/`exception` and per-call structured state are never
 filtered by the matrix — only scope/context fields are.
 
+## Code review — 2026-12-12 (bugs fixed, unreleased; suggestions open)
+
+All sixteen items below were fixed on 2026-12-12 on `docs/review-2026-12-12`, each with its test seen
+red first (or said why not); none is released yet. The *Suggestions* at the end are still open.
+
+A review of `develop` at `3fe2fec` by three independent agents (pipeline, masking, wiring/ASP.NET/
+retention), run right after the chasis converged to kit v43. Every **Bug** below was reproduced with a
+probe in a scratch copy of the repo, **outside the repo: no test yet** — the fix starts by turning the
+probe into a test seen red. What a probe did not reproduce is marked `hipótesis` with its row in the
+*Unknowns register*. None of these is covered by a *.NET salvedad*. Ordered by severity.
+
+**Open boundary first — the maintainer's call, blocks item R1:**
+
+- [x] **R1 · MEL scope values are emitted unmasked.** `Sl4nTransportWorker.cs` (scope loop, «Scope
+      (context) fields are unmasked») writes every `BeginScope` key/value without `MaskOne`.
+      `BeginScope("Checkout for {Email}", "john@example.com")` emits `Email = john@example.com`;
+      `BeginScope(new Dictionary<string, object?> { ["password"] = "hunter2" })` emits
+      `password = hunter2`. With a matrix, a whitelisted sensitive field still goes out in clear.
+      The three sources disagree: `llms.txt` (*Emitted entry*) says scope fields are «never masked»;
+      `README.md` (*Two pipelines*) says the log pipeline «mask[s] sensitive values»; Node masks the
+      whole entry, context included (`Logger.ts`, `maskingEngine.process` over context + bindings +
+      metadata). An unregistered divergence. `Worker_IncludesScopeFields_Unmasked` pins only
+      `correlationId`, which is not sensitive, so no test can go red on this. **Boundary:** mask
+      scope values like call state (parity, and the README holds), or declare it a salvedad (scopes
+      are context, not user data) and fix the README. Until decided, the code is not touched.
+
+      **Decided (2026-12-12, Gabriel): mask the scope.** **Done (unreleased):** the worker masks
+      each scope field with `MaskOne`, exactly as a state field, after the matrix filter; a sink
+      under `Sl4nTransportKeys.Unmasked` still gets the value as written. `llms.txt` now says scope
+      fields are masked; the README already did. Output change for anyone who put a sensitive key in
+      a scope: it now comes out masked — the point of the fix. `Worker_IncludesScopeFields_Unmasked`
+      pinned only `correlationId` and is renamed to what it checks; four tests seen red first
+      (password, Email, a card number, and the exempt sink).
+
+**Bugs:**
+
+- [x] **R2 · A `null` context value breaks every outbound HTTP call.** `Sl4nContext.cs`
+      (`GetPropagationHeaders`, `ctx[e.Key]!.ToString()!`), reached from `Sl4nDelegatingHandler`.
+      `Push(("tenantId", user?.TenantId))` on an anonymous request, with `tenantId` in an outbound
+      map → `NullReferenceException` out of `HttpClient.SendAsync`. `Push`/`Set` take `object?`, so
+      this is the API's own shape; propagation must never break the app's call. Found by two of the
+      three reviewers independently. No test pushes a null value.
+
+      **Done (2026-12-12, unreleased):** a field with no value is left out, as in Node
+      (`ContextManager.getPropagationHeaders`: `value !== undefined && value !== null`); a value
+      whose `ToString()` is null too. Three tests seen red first (`NullReferenceException`): two on
+      `GetPropagationHeaders`, one through `Sl4nDelegatingHandler`, where the call now goes out.
+- [x] **R3 · A masking rule with no usable `pattern` is dropped and the host starts.**
+      `MaskingEngine.cs` (`if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;`);
+      `Sl4nConfigurationValidator` never looks at `pattern`. `"patterns"` (typo), `"pattern": [...]`,
+      `""` and a rule with no pattern all start the host, and `cvv=123` stays `123`. Node rejects a
+      missing or non-string pattern at init (`config.validator.ts`, `validateMaskingRule`). Same class
+      as the strategy/spec items fixed «as written» in 1.3.0/1.4.0. No test.
+
+      **Done (2026-12-12, unreleased): rejected, not skipped** — the decision of 2026-12-04 (the
+      declaration is what runs, or the host does not start) applied to the pattern.
+      `MaskingEngine.Create` throws `Sl4nConfigurationException` naming the rule's index for a
+      missing, empty or blank pattern; an array or an object under the key binds as no pattern, so it
+      lands there too. One place covers configuration and code. An empty string is rejected rather
+      than read as Node's match-every-key `new RegExp('')`: a rule that masks every field is never
+      what was meant. `MaskingRulePatternTests`: nine seen red first, plus a control that a rule with
+      a pattern still masks.
+- [x] **R4 · Logs written after the worker stops vanish with no counter.** Nothing in `src/` calls
+      `Writer.Complete()`; `StopAsync` only cancels. In a generic host, a hosted service registered
+      before `AddSl4n` stops after the worker, and its stop log, or any line after `RunAsync()`
+      returns, sits in a channel nobody reads: `IsEnabled` is still true, `ChannelDrops` and
+      `FailedEntries` stay 0. ASP.NET is not affected (Kestrel registers after user services).
+      `Sl4nLoggerTests.Log_AfterChannelClosed_IsNotEmitted` completes the writer itself, which
+      production never does: a test that passes while lying.
+      **Decided (2026-12-12, Gabriel):** after the worker stops, an entry is written synchronously
+      on the caller's thread through the same pipeline (masking included) until dispose; after
+      dispose it is counted as dropped.
+      **Done (unreleased):** once its drain loop has really ended, `StopAsync` closes the channel
+      and writes what was queued in between; from then on the logger, whose `TryWrite` now fails,
+      hands each entry to `Sl4nTransportWorker.WriteAfterStop`, which builds and delivers it on the
+      caller's thread under a lock (taken only after the loop ends: the hot path stays lock-free). If
+      the loop is still running past the host's timeout, nothing changes: it keeps reading. After
+      `DisposeAsync`, an entry is counted in `DroppedEntries` — a counter idle since 1.2.0, now
+      documented for this. The provider resolves the worker lazily, so a transport that takes an
+      `ILogger` cannot create a cycle. `ShutdownLoggingTests` (a real generic host): three seen red
+      first. The lying test is renamed to what it checks: a provider built with no path after close.
+- [x] **R5 · A long retention policy silently drops the very logs it tags.** `RetentionWindow.Until`
+      (`AddYears`/`AddMonths`) overflows for `{ "years": 9999 }` — the natural way to write «keep
+      forever» — which passes startup validation. Every entry in that scope throws in `Build`, is
+      skipped by the worker and counts only as `FailedEntries`. `RetentionRegistry.Until` throws the
+      same way. The registry's own design says an unusable window fails at startup. No test.
+
+      **Done (2026-12-12, unreleased): rejected at startup**, as the ambiguous-unit check already
+      was. `RetentionRegistry.Create` computes each window from the day the host starts and throws
+      `Sl4nConfigurationException` naming the policy when it ends past `DateOnly.MaxValue`
+      (9999-12-31). A «keep forever» policy is still not expressible: a long, computable window is
+      (1000 years passes). Four tests seen red first (years 9999, and `int.MaxValue` in each unit).
+      Residual, by construction: a window accepted today that overflows for an entry stamped
+      thousands of years later still drops that entry, counted — only windows of ~7,900 years reach it.
+- [x] **R6 · Two context fields mapped to the same outbound header make every call throw.**
+      `GetPropagationHeaders` → `ToImmutableDictionary` keyed by header name:
+      `{ correlationId: "X-Request-Id", requestId: "X-Request-Id" }` → `ArgumentException` from
+      `SendAsync`. Nothing validates the map at startup. No test.
+      *Since R2's fix it no longer throws:* the headers are built field by field and the last field
+      enumerated wins, which is what Node does (`result[wireName] = …`). What is left is the
+      boundary: reject the duplicate at startup (Node does not), or keep last-wins and document it.
+      **Decided (2026-12-12, Gabriel): reject at startup** — a map that sends two fields to one
+      header does not do what it says. Registered under *.NET salvedades*.
+      **Done (unreleased):** `Sl4nOptionsValidator` (new, registered by every `AddSl4n`, so it covers
+      configuration and code alike) fails the options with the target, the name and both fields;
+      names compared ignoring case. Three tests seen red first.
+- [x] **R7 · `DurableFileTransport` never retries the sink once the spool cannot be written.**
+      With a backlog, `Log` runs `Append` before `Drain`; if `Append` throws (spool directory not
+      creatable, no permission, disk full) it never reaches `Drain`/`TryForward`, so a recovered sink
+      is never retried and every later entry is lost, each counted only as a transport failure. Every
+      `DurableFileTransportTests` case uses a writable path.
+      **Done (2026-12-12, unreleased):** a failed append no longer stops the probe: the backlog is
+      drained anyway, and the entry that could not be spooled goes to the sink live once the backlog
+      is gone (order kept); if the sink is still down it is lost and the append's exception reaches
+      the worker, which counts it. `DurableSpoolUnwritableTests`: a spool directory that cannot be
+      created, and a spool turned read-only (Unix only); both seen red first.
+- [x] **R8 · A `double`/`float` NaN or ±Infinity drops the whole line** from `ConsoleTransport` and
+      from the durable spool: `Utf8JsonWriter.WriteNumberValue` throws `ArgumentException`. During
+      an outage, the entry that starts it is neither delivered nor spooled although
+      `onOutageStarted` already fired. No test.
+      **Decided (2026-12-12, Gabriel):** written as the strings `"NaN"`, `"Infinity"`, `"-Infinity"`
+      (Node's `JSON.stringify` gives `null`: the value is kept here). Registered under *.NET
+      salvedades*. **Done (unreleased):** one `JsonValueWriter` now serves `ConsoleTransport` and
+      `DurableFileTransport` (each had its own copy), so stdout and the spool cannot drift apart.
+      `NonFiniteNumberTests`: seven seen red first (six values on stdout, and the outage entry that
+      was neither delivered nor spooled), plus a control that a finite number stays a number.
+- [x] **R9 · A 500 response never carries the correlation header.** `Sl4nMiddleware` writes response
+      headers before `next()`; with `UseSl4n` first (as documented), `UseExceptionHandler`'s
+      `Response.Clear()` strips them; with the exception handler first, the error log also loses
+      `correlationId`. Pattern for the fix: `Response.OnStarting`. Only the happy path is tested.
+      **Done (2026-12-12, unreleased):** the headers are computed before `next()` (while the context
+      is current) and written in `Response.OnStarting`, which survives `Response.Clear()`, in either
+      order; a header the app set itself is still kept. The error log keeps its `correlationId` only
+      with `UseSl4n` first — now said in the README and the middleware's XML doc.
+      `ErrorResponseCorrelationTests`: the two 500 cases seen red first; the error-log and app-header
+      cases pin what already held.
+- [x] **R10 · `llms.txt` promises that `Sl4nContext.Push` reaches the logs.** Its snippet says «every
+      log in here carries it»; only MEL `BeginScope` reaches a log line, and the README says
+      `Sl4nLogger` knows nothing of `Sl4nContext`. `llms.txt` ships with the package: a contract bug.
+      **Done (2026-12-12, unreleased): the docs follow the design**, which keeps the two pipelines
+      apart on purpose (README, *Two pipelines*). `llms.txt` and the XML doc of `Sl4nContext` (which
+      said the same) now say it reaches outgoing calls, not log lines; the README's *Manual context*
+      shows the `BeginScope` that puts the field on the logs. Docs only, no test.
+- [x] **R11 · User fields can overwrite `level`, `message`, `timestamp`, `category`; a template scope
+      leaks `{OriginalFormat}`.** No reserved-key guard in the worker's state and scope loops.
+      `LogInformation("charged {level}", "gold")` emits `level = gold` on an Information entry;
+      `BeginScope("Order {OrderId}", 42)` adds `{OriginalFormat} = Order {OrderId}` to every line.
+      **Decided (2026-12-12, Gabriel):** the framework wins, the user's value is dropped, and the user
+      has to know these names are reserved and cannot be overlapped — without breaking «logging
+      never throws». `{OriginalFormat}` leaves the scope. **Done (unreleased):** the reserved names
+      are every field the framework writes (`Sl4nReservedFields.Names`: the four above, `exception`
+      and the four retention fields), compared exactly. At compile time, analyzer **SL4N001**
+      (`src/sl4n.Analyzers`, shipped inside the `sl4n` package under `analyzers/dotnet/cs`, severity
+      Error) flags constant templates in `Log*`, `BeginScope`, `LoggerMessage.Define*` and
+      `[LoggerMessage]`. At run time, on the logging thread, a reserved field is dropped, counted in
+      `ReservedFieldDrops` and reported once per name through `OnLogFailure` as
+      `Sl4nReservedFieldException`. `ReservedFieldTests` (12 of 14 seen red first; the two that
+      passed pin exact names and the runtime/analyzer list), `ReservedFieldAnalyzerTests` (seen red
+      with the analyzer broken on purpose), and `package-smoke.sh` now checks the analyzer is in the
+      `.nupkg` and fails a consumer's build with `{level}`. Registered under *.NET salvedades*.
+- [x] **R12 · A regex timeout is evaluated and reported twice per field.** The worker calls
+      `MaskOne` and then `HasRuleFor` on the same key, and timeouts are (rightly) not cached:
+      `OnMaskingError` fires twice, `MaskingFailures` counts 2 for one field, and the worker spends
+      twice the timeout on it (`^(a+)+$`, 50 ms → 99 ms).
+      **Done (2026-12-12, unreleased):** `MaskingEngine.MaskOne(key, value, out hasRule)` answers both
+      from one evaluation, and the worker uses it. Seen red first (two errors for one field).
+- [x] **R13 · `DisposeAsync` ignores the host's shutdown timeout.** It awaits the drain loop with no
+      bound: a transport stuck in `Log` held dispose for the sink's whole 5 s after `StopAsync` gave up
+      at 200 ms. That a permanently hung sink keeps the host from ever exiting was `hipótesis`.
+      **Done (2026-12-12, unreleased):** after `StopAsync`, dispose does not wait again (the host
+      already spent its shutdown timeout); with no stop before it, it waits up to 30 s, the default
+      of `HostOptions.ShutdownTimeout` since .NET 6 (`oficial`: the `HostOptions` API docs). A loop
+      still stuck keeps its token and buffers: leftovers are not written, and what arrives after
+      dispose is counted as dropped. `HungSinkDisposeTests` (a sink stuck 30 s, a 100 ms stop):
+      seen red first at the 10 s guard; now `empírico`, and its row left the Unknowns register.
+- [x] **R14 · `RetentionRegistry`'s «cannot change after construction» is false.** It copies the
+      dictionary, not the `RetentionPolicy` objects (public setters): mutating
+      `IOptions<Sl4nConfig>.Value.RetentionPolicies["SOX"]` changes the live registry, and can make a
+      two-unit policy that skips the startup ambiguity check.
+      `Policies_AreCopied_SoTheCallersDictionaryCannotChangeThemLater` only replaces entries.
+      **Done (2026-12-12, unreleased): copied in and copied out.** The constructor copies each
+      policy, `Create` validates the copy (what is validated is what is kept), and `Resolve`,
+      `TryResolve` and `Policies` hand out copies; the logging path reads the kept policy through an
+      internal lookup, with no allocation. Observable change: `Resolve` returns a new object each
+      call. Seen red first (`Policies_AreCopied_SoEditingAPolicyObjectCannotChangeThemLater`).
+- [x] **R15 · `MaskingEngine(IReadOnlyList<MaskingRule>)` keeps the caller's list.** A rule added to
+      it after a key's decision was cached never applies to that key. Node clears the cache on
+      `addRule`. Copy the list in the constructor.
+      **Done (2026-12-12, unreleased):** the constructor copies the list; the rule set is fixed, as
+      the decision cache assumes (sl4n has no `addRule`). Seen red first.
+- [x] **R16 · The XML doc of `Sl4nDelegatingHandler` shows a registration that throws.**
+      `.AddHttpMessageHandler<Sl4nDelegatingHandler>()` → `InvalidOperationException`, since
+      `AddSl4n` does not register the handler. The README's lambda form works.
+      **Done (2026-12-12, unreleased):** the XML doc shows the README's lambda form, and says why the
+      generic one throws and how to make it work. Docs only, no test.
+
+**Suggestions** (not bugs; each is a decision or a hardening):
+
+- [ ] `RegexTimeoutMs <= 0` switches off the only ReDoS defence: `^(a+)+$` took 5.3 s on a 27-char key.
+      Node requires a positive timeout and rejects explosive patterns at init. Reject `<= 0`, or use
+      `RegexOptions.NonBacktracking` for custom rules (AOT-safe: `hipótesis`, `TODO: validar`).
+- [ ] `UseSpyTransport` leaves keyed sinks (`Sl4nTransportKeys.Unmasked`) registered, though its doc
+      says it replaces every `ITransport`: a consumer's test with a keyed durable sink still writes to disk.
+- [ ] The outbound handler appends its header next to one the caller already set
+      (`X-Correlation-Id: explicit-id, ctx-id`).
+- [ ] `AddSl4n` registers a configuration change-token source but everything reads `IOptions` once: a
+      reload changes nothing. Ties to *Hot reconfiguration* above.
+- [ ] The timestamp comes from `DateTimeOffset.UtcNow`, not `TimeProvider`, so retention cannot be
+      tested end to end with a fake clock.
+- [ ] `Sanitizer` strips C0 and DEL but not C1 CSI (`U+009B`), which Node strips. Unregistered. Its
+      impact on terminals that honour C1 in UTF-8 is `hipótesis` (`TODO: validar`).
+- [ ] Node's global `masking.maskChar` / `masking.preserveLength` do not exist in `MaskingConfig` and
+      are ignored when written. Unregistered divergence (not probed).
+- [ ] `DurableFileTransport`: the partial-drain rewrite is not atomic (write a temp file and rename),
+      and an IO error in `Recover()` escapes DI construction and stops the host from starting.
+- [ ] `Sl4nStats` is documented as a «consistent point-in-time snapshot», but its counters are read
+      one by one.
+- [ ] Neither AOT smoke executes `Sl4nDelegatingHandler` or retention stamping.
+
 ## Unknowns register
 
 Every claim about MEL, ASP.NET, the runtime or NuGet that could not be validated is a `hipótesis`:
@@ -646,3 +914,5 @@ source, cited) or `empírico` (a test in this repo) — say which, in the commit
 
 | Claim | Where the `TODO: validar` lives | How it would be validated |
 | :--- | :--- | :--- |
+| `RegexOptions.NonBacktracking` is supported under Native AOT | *Code review — 2026-12-12*, suggestion on `RegexTimeoutMs` | runtime docs, or a custom rule with it in `tests/sl4n.AotSmoke` |
+| Terminals that honour C1 controls in UTF-8 act on a bare `U+009B` CSI that `Sanitizer` lets through | *Code review — 2026-12-12*, suggestion on C1 CSI | terminal docs (xterm, VT220 8-bit controls), or a reproduction |

@@ -18,7 +18,7 @@ cd "$ROOT"
 die() { printf '\033[1;31m✗ %s\033[0m\n' "$1" >&2; exit 1; }
 ok()  { printf '\033[1;32m✓ %s\033[0m\n' "$1"; }
 
-# The planted break. A member that is public in the baseline (1.3.0) and that nothing else in
+# The planted break. A member that is public in the baseline (1.4.0) and that nothing else in
 # src/sl4n needs to be public. If it is ever renamed or removed on purpose, pick another one.
 FILE="src/sl4n/Masking/MaskingPatterns.cs"
 PUBLIC_DECL="    public static partial Regex CredentialField();"
@@ -28,10 +28,11 @@ MEMBER="Sl4n.MaskingPatterns.CredentialField()"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# sl4n.csproj packs ../../README.md and ../../llms.txt, so the copy keeps that layout.
+# sl4n.csproj packs ../../README.md and ../../llms.txt, and the SL4N001 analyzer built from
+# ../sl4n.Analyzers, so the copy keeps that layout.
 mkdir -p "$work/src"
-cp -R src/sl4n "$work/src/"
-rm -rf "$work/src/sl4n/bin" "$work/src/sl4n/obj"
+cp -R src/sl4n src/sl4n.Analyzers "$work/src/"
+rm -rf "$work/src/sl4n/bin" "$work/src/sl4n/obj" "$work/src/sl4n.Analyzers/bin" "$work/src/sl4n.Analyzers/obj"
 cp README.md llms.txt "$work/"
 
 grep -qxF "$PUBLIC_DECL" "$work/$FILE" \

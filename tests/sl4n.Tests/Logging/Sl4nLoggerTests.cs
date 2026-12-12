@@ -139,12 +139,13 @@ public sealed class Sl4nLoggerTests
     }
 
     [Fact]
-    public async Task Log_AfterChannelClosed_IsNotEmitted()
+    public async Task Log_AfterChannelClosed_WithNoPathAfterClose_IsNotEmitted()
     {
         await using TestLogPipeline pipeline = new();
         ILogger logger = pipeline.Provider.CreateLogger("test");
 
-        // Close the channel — simulates Sl4nTransportWorker.StopAsync
+        // A provider built with no afterClose path (not what AddSl4n wires: there, a closed channel
+        // hands the entry to the worker's synchronous path — ShutdownLoggingTests).
         await pipeline.DrainAsync();
 
         // IsEnabled must return false — MEL skips everything, zero allocation

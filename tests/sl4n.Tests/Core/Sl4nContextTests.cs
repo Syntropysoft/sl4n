@@ -297,4 +297,27 @@ public sealed class Sl4nContextTests
         httpHeaders.Should().ContainKey("X-Correlation-ID").WhoseValue.Should().Be("req-001");
         kafkaHeaders.Should().ContainKey("correlationId").WhoseValue.Should().Be("req-001");
     }
+
+    // R2 (code review 2026-12-12): Push and Set take object?, so a null value is the API's own
+    // shape — `Push(("tenantId", user?.TenantId))` on an anonymous request. It threw
+    // NullReferenceException out of every outbound call. A field with no value is not propagated,
+    // as in Node (`value !== undefined && value !== null`, ContextManager.getPropagationHeaders).
+    [Fact]
+    public void GetPropagationHeaders_NullValue_IsOmitted_NotThrown()
+    {
+        using Sl4nScope scope = Sl4nContext.Push(("correlationId", "req-001"), ("traceId", null));
+
+        Sl4nContext.GetPropagationHeaders("http", _outboundConfig)
+            .Should().BeEquivalentTo(new Dictionary<string, string> { ["X-Correlation-ID"] = "req-001" });
+    }
+
+    private sealed class NullText { public override string? ToString() => null; }
+
+    [Fact]
+    public void GetPropagationHeaders_ValueWhoseTextIsNull_IsOmitted_NotThrown()
+    {
+        using Sl4nScope scope = Sl4nContext.Push(("correlationId", new NullText()));
+
+        Sl4nContext.GetPropagationHeaders("http", _outboundConfig).Should().BeEmpty();
+    }
 }

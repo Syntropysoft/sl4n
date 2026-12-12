@@ -14,6 +14,7 @@ namespace Sl4n;
 public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
 {
     private readonly ChannelReader<RawLogEvent>  _reader;
+    private readonly ChannelWriter<RawLogEvent>? _writer;
     private readonly IReadOnlyList<ITransport>   _transports;
     private readonly IReadOnlyList<ITransport>   _unmasked;
     private readonly MaskingEngine               _masking;
@@ -40,9 +41,11 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         Sl4nStats?                  stats        = null,
         Action<Exception, string>?  onLogFailure = null,
         RetentionRegistry?          retention    = null,
-        IEnumerable<ITransport>?    unmasked     = null)
+        IEnumerable<ITransport>?    unmasked     = null,
+        ChannelWriter<RawLogEvent>? writer       = null)
     {
         _reader       = reader;
+        _writer       = writer;
         _transports   = transports.ToList();
         _unmasked     = unmasked?.ToList() ?? [];
         _rawDict      = _unmasked.Count > 0 ? new Dictionary<string, object?>(16) : null;
@@ -60,12 +63,51 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>Signals the drain loop to stop and waits for it, up to <paramref name="cancellationToken"/>.</summary>
+    /// <summary>
+    /// Signals the drain loop to stop and waits for it, up to <paramref name="cancellationToken"/>.
+    /// Once it has stopped, the channel is closed and what is still logged is written synchronously
+    /// on the caller's thread (<see cref="WriteAfterStop"/>) until the worker is disposed.
+    /// </summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _stopCalled = true;
         _cts.Cancel();
         try { await _executeTask.WaitAsync(cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
+
+        // Only when the loop has really ended: the buffers are single-threaded, and a loop still
+        // running (a sink stuck past the host's timeout) keeps reading the channel as before.
+        if (_executeTask.IsCompleted)
+            lock (_syncGate)
+            {
+                if (!_disposed) DrainLeftovers();
+            }
+    }
+
+    /// <summary>
+    /// Writes one entry on the caller's thread, through the same pipeline as the drain loop —
+    /// matrix, retention, masking, sanitization. Used by the logger once the channel is closed: a
+    /// hosted service that stops after this one, or a line logged after the host stopped, would
+    /// otherwise sit in a channel nobody reads (R4, review 2026-12-12, Gabriel's call). False once
+    /// the worker is disposed, or while the loop still owns the buffers: the logger counts it dropped.
+    /// </summary>
+    internal bool WriteAfterStop(RawLogEvent entry)
+    {
+        lock (_syncGate)
+        {
+            if (_disposed || !_stopped) return false;
+            Process(in entry);
+            return true;
+        }
+    }
+
+    // Closes the channel and writes what was queued between the loop's last read and the close.
+    // Called under _syncGate, only after the drain loop has ended.
+    private void DrainLeftovers()
+    {
+        _writer?.TryComplete();
+        while (_reader.TryRead(out RawLogEvent entry)) Process(in entry);
+        _stopped = true;
     }
 
     /// <summary>Stops the drain loop and releases the cancellation source. Idempotent — see below.</summary>
@@ -75,45 +117,75 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         // IHostedService (two descriptors, one instance), so the ServiceProvider disposes
         // it twice — the second pass must not touch the already-disposed CTS. Found by
         // the AOT smoke: a clean host shutdown crashed with ObjectDisposedException.
-        if (_disposed) return;
-        _disposed = true;
+        if (_disposeStarted) return;
+        _disposeStarted = true;
         _cts.Cancel();
-        try { await _executeTask.ConfigureAwait(false); }
+
+        // Bounded (R13, review 2026-12-12): a transport stuck in Log held dispose for as long as it
+        // stayed stuck. After StopAsync the host has already spent its shutdown timeout waiting, so
+        // dispose does not wait again; without a stop it waits up to the host's default timeout.
+        TimeSpan wait = _stopCalled ? TimeSpan.Zero : DisposeWaitWithoutStop;
+        try { await _executeTask.WaitAsync(wait).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
-        _cts.Dispose();
+        catch (TimeoutException) { }
+
+        bool loopEnded = _executeTask.IsCompleted;
+        lock (_syncGate)
+        {
+            // The buffers are the loop's while it runs: leftovers are written only once it ended.
+            // A loop still stuck in a sink ends at its next read (cancelled), and what is still
+            // queued then is not written — the price of not hanging the host on a dead sink.
+            if (loopEnded) DrainLeftovers();
+            _disposed = true;   // from here on the logger counts what arrives as dropped
+        }
+        if (loopEnded) _cts.Dispose();   // a stuck loop still holds its token
     }
 
-    private bool _disposed;
+    // The default of HostOptions.ShutdownTimeout (30 s since .NET 6), for a dispose with no stop
+    // before it: the only budget a host would have given the loop.
+    internal static readonly TimeSpan DisposeWaitWithoutStop = TimeSpan.FromSeconds(30);
+
+    private bool _disposeStarted;
+    private volatile bool _stopCalled;
+
+    // Guards the reused buffers once the drain loop has ended: from then on entries arrive from any
+    // caller's thread (WriteAfterStop). Never taken while the loop runs — the hot path stays lock-free.
+    private readonly object _syncGate = new();
+    private bool _stopped;    // the loop has ended and the channel is closed; under _syncGate
+    private bool _disposed;   // under _syncGate
 
     private async Task RunAsync(CancellationToken cancellationToken)
     {
         await foreach (RawLogEvent entry in _reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            Process(in entry);
+    }
+
+    private void Process(in RawLogEvent entry)
+    {
+        _stats.IncrLogsProcessed();
+
+        try
         {
-            _stats.IncrLogsProcessed();
-
-            try
-            {
-                Build(in entry);
-            }
-            catch (Exception ex)
-            {
-                // No entry kills the worker. The state is already a copy (Sl4nLogger.Log), so what
-                // can still throw here is a value or an exception that fails to render. Skip the
-                // entry, count it, say so, and keep draining — a dead worker writes nothing more for
-                // the life of the process (stockflow, 2026-12-04, against 1.1.0).
-                _stats.IncrFailedEntries();
-                ReportFailure(ex, nameof(Sl4nTransportWorker));
-                _dict.Clear();
-                _rawDict?.Clear();
-                continue;
-            }
-
-            Deliver(_transports, _dict);
-            if (_rawDict is not null) Deliver(_unmasked, _rawDict);
-
+            Build(in entry);
+        }
+        catch (Exception ex)
+        {
+            // No entry kills the worker. The state is already a copy (Sl4nLogger.Log), so what
+            // can still throw here is a value or an exception that fails to render. Skip the
+            // entry, count it, say so, and keep draining — a dead worker writes nothing more for
+            // the life of the process (stockflow, 2026-12-04, against 1.1.0).
+            _stats.IncrFailedEntries();
+            ReportFailure(ex, nameof(Sl4nTransportWorker));
             _dict.Clear();
             _rawDict?.Clear();
+            return;
         }
+
+        Deliver(_transports, _dict);
+        if (_rawDict is not null) Deliver(_unmasked, _rawDict);
+
+        _dict.Clear();
+        _rawDict?.Clear();
     }
 
     // Per-transport isolation — one transport throwing must not kill the worker or starve the
@@ -165,8 +237,9 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         // below when a key is maskable (7.5); the unmasked one keeps it — that is the whole point.
         Put("message",  Sanitizer.Clean(e.Message));
 
-        // Scope (context) fields are unmasked — they come from the propagation context, not from
-        // user log calls — but they ARE filtered by the Logging Matrix for this level.
+        // Scope (context) fields are masked like the call's own state — BeginScope carries user data
+        // too ("Checkout for {Email}"), and Node masks the whole entry, context included (R1, review
+        // 2026-12-12, Gabriel's call). They are also filtered by the Logging Matrix for this level.
         // allowed == null means "allow all" (no matrix, or level maps to "*").
         string? retentionName = null;
         if (e.ScopeFields is not null)
@@ -179,8 +252,9 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
                     retentionName = kv.Value?.ToString();
                     continue;
                 }
-                if (allowed is null || allowed.Contains(kv.Key))
-                    Put(kv.Key, Sanitize(kv.Value));
+                if (allowed is not null && !allowed.Contains(kv.Key)) continue;
+                if (_rawDict is not null) _rawDict[kv.Key] = Sanitize(kv.Value);
+                _dict[kv.Key] = Sanitize(_masking.MaskOne(kv.Key, kv.Value));
             }
         }
 
@@ -188,7 +262,7 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         if (retentionName is not null)
         {
             Put("retention", retentionName);
-            if (_retention.TryResolve(retentionName, out RetentionPolicy? policy))
+            if (_retention.TryResolveKept(retentionName, out RetentionPolicy? policy))
             {
                 Put("retentionClass", policy.Class);
                 Put("retentionDays",  policy.Days);
@@ -218,8 +292,8 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
             {
                 if (kv.Key == "{OriginalFormat}") { originalFormat = kv.Value as string; continue; }
                 if (_rawDict is not null) _rawDict[kv.Key] = Sanitize(kv.Value);
-                _dict[kv.Key] = Sanitize(_masking.MaskOne(kv.Key, kv.Value));
-                if (!maskable && _masking.HasRuleFor(kv.Key)) maskable = true;
+                _dict[kv.Key] = Sanitize(_masking.MaskOne(kv.Key, kv.Value, out bool hasRule));
+                if (hasRule) maskable = true;
             }
 
             // MEL pre-formats the message with RAW values (Sl4nLogger stores formatter(state)),

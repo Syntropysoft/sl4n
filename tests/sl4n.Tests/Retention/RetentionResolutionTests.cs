@@ -127,6 +127,28 @@ public sealed class RetentionResolutionTests
         registry.Policies.Should().NotContainKey("ADDED_LATER");
     }
 
+    // R14 (code review 2026-12-12): the copy above was of the dictionary, not of the policies, so
+    // editing a policy object — the caller's, the live IOptions one, or one the registry handed
+    // out — changed the registry, and could make a two-unit policy that skipped the startup check.
+    [Fact]
+    public void Policies_AreCopied_SoEditingAPolicyObjectCannotChangeThemLater()
+    {
+        RetentionPolicy sox = new() { Years = 7, Class = "SOX" };
+        RetentionRegistry registry = RetentionRegistry.Create(new Dictionary<string, RetentionPolicy> { ["SOX"] = sox });
+
+        sox.Years = 1;
+        sox.Days  = 1;                                   // a two-unit policy, never validated
+        registry.Resolve("SOX").Days = 2;               // what the registry handed out
+        registry.Policies["SOX"].Class = "oops";
+        registry.TryResolve("SOX", out RetentionPolicy? resolved).Should().BeTrue();
+        resolved!.Months = 3;
+
+        RetentionPolicy now = registry.Resolve("SOX");
+        (now.Years, now.Months, now.Days, now.Class).Should().Be((7, 0, 0, "SOX"));
+        registry.Until("SOX", new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero))
+            .Should().Be(new DateOnly(2033, 1, 1));
+    }
+
     [Fact]
     public void Policies_LookupIsCaseInsensitive_LikeTheLoggingPath()
     {

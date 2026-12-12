@@ -1,5 +1,5 @@
 #!/bin/sh
-# chasis-kit v19
+# chasis-kit v40
 #
 # Las redes del chasis al momento del commit — redes independientes; cada una decide por su
 # cuenta si puede correr. Una red que NO corre lo dice: el modo de falla clásico es un gate citado
@@ -67,10 +67,14 @@ if ! command -v node >/dev/null 2>&1; then
   exit 0
 fi
 
-# ── 1. chasis-check: .claude/, .cursor/ y hooks (huérfanos, punteros, bit +x) ───────────────
+# ── 1. chasis-check: .claude/, .cursor/, chasis/ y hooks (huérfanos, punteros, bit +x) ─────
 # v16: la red miraba sólo .claude/ — en un repo Cursor-only chasis-check NUNCA corría desde el
 # hook (M2 del análisis 2026-10-17, reproducido con un stub que siempre bloquea y pasó igual).
-if [ -f "${repo_root}/scripts/chasis-check.mjs" ] && git diff --cached --name-only | grep -qE '^(\.claude/|\.cursor/|\.githooks/|scripts/)'; then
+# v40: tampoco miraba chasis/, que chasis-check revisa desde v26. En un repo convergido, borrar
+# chasis/procedimientos/plan.md dejó roto el puntero de x-plan y el commit pasó (revisión del
+# 2026-12-11; caso 21). Y con `.md` en cualquier carpeta: B mira los punteros citados desde
+# cualquier archivo, y un doc nuevo puede citar un chasis/…md que no existe (caso 22).
+if [ -f "${repo_root}/scripts/chasis-check.mjs" ] && git diff --cached --name-only | grep -qE '^(\.claude/|\.cursor/|\.githooks/|scripts/|chasis/)|\.md$'; then
   node "${repo_root}/scripts/chasis-check.mjs" >&2
   rc=$?
   if [ "$rc" -eq 1 ]; then
@@ -105,6 +109,65 @@ if [ -f "${repo_root}/scripts/contexto-check.mjs" ] && git diff --cached --name-
     status=1
   elif [ "$rc" -ge 2 ]; then
     echo "⚠️  contexto-check no pudo medir — dejo pasar; corré: node scripts/contexto-check.mjs" >&2
+  fi
+fi
+
+# ── 4. perfil-check: ¿el perfil miente, tiene huecos, o la regla generada quedó vieja? ───────
+# Dispara con chasis/ (perfil, fuente de la regla, procedimientos) y con las reglas generadas
+# (.claude/rules, .cursor/rules): una regla editada a mano es lo que D tiene que atrapar (corte 1
+# paso 6, 2026-12-10). Y con las skills (.claude/skills): F compara su frontmatter con P17, y una
+# skill editada a mano es justo lo que F mira (corte 1 paso 10, anexo §8). Sin perfil-check.mjs la red
+# no existe y lo dice: no finge verde.
+if git diff --cached --name-only | grep -qE '^(chasis/|\.claude/rules/|\.cursor/rules/|\.claude/skills/)'; then
+  if [ -f "${repo_root}/scripts/perfil-check.mjs" ]; then
+    node "${repo_root}/scripts/perfil-check.mjs" >&2
+    rc=$?
+    if [ "$rc" -eq 1 ]; then
+      echo "✋ perfil-check en rojo — el perfil miente o la regla generada no es su render. Commit bloqueado." >&2
+      status=1
+    elif [ "$rc" -ne 0 ]; then
+      echo "⚠️  perfil-check no pudo medir — dejo pasar; corré: node scripts/perfil-check.mjs" >&2
+    fi
+  else
+    echo "⚠️  chasis/ o una regla stageada y no hay scripts/perfil-check.mjs: la red 4 no existe en este repo." >&2
+  fi
+fi
+
+# ── 5. binario grande: un archivo stageado > 10 MB no va a git (P11 del perfil) ─────────────
+# Lo que P11 responda cambia el límite a mano acá; el supuesto conservador es 10 MB. Se miden los
+# blobs del índice, no el disco: lo que entra al commit es lo que pesa para siempre.
+limite=$((10 * 1024 * 1024))
+grandes=$(git diff --cached --name-only --diff-filter=AM -z | tr '\0' '\n' | while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  sz=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
+  if [ "$sz" -gt "$limite" ]; then echo "   $f ($((sz / 1024 / 1024)) MB)"; fi
+done)
+if [ -n "$grandes" ]; then
+  echo "✋ archivo(s) stageado(s) de más de 10 MB — git no es el lugar de un binario (P11; LFS o afuera):" >&2
+  echo "$grandes" >&2
+  status=1
+fi
+
+# ── 6. specs: ¿este commit rompe el spec de un script o de un hook del chasis? ──────────────
+# Sin CI (P14 por supuesto) era un hueco: editar scripts/perfil-check.mjs y romper su spec pasaba el
+# commit (revisión del 2026-12-11, hallazgo 3). Corre la suite entera (~16 s en el kit), sólo cuando el
+# commit toca scripts/, .githooks/ o .claude/hooks/. Sin las variables GIT_* del commit en curso: los
+# specs arman repos efímeros, y con el GIT_INDEX_FILE heredado (absoluto en `commit -a` o con ruta,
+# medido) escribirían en el índice de ESTE commit.
+# Ni NODE_TEST_CONTEXT: heredado de un runner de afuera, `node --test` le reporta a él y sale 0 en rojo
+# (medido: el caso 19 pasaba con un spec rojo).
+if git diff --cached --name-only | grep -qE '^(scripts/|\.githooks/|\.claude/hooks/)'; then
+  set -- "${repo_root}"/scripts/*.spec.mjs
+  if [ -f "$1" ]; then
+    salida=$(cd "$repo_root" && env -u NODE_TEST_CONTEXT $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/-u \1/p') node --test "$@" 2>&1)
+    if [ $? -ne 0 ]; then
+      echo "$salida" | grep -E '^not ok|^# (tests|pass|fail) ' >&2
+      echo "" >&2
+      echo "✋ specs en rojo — el commit rompe un spec del chasis. Corré: node --test scripts/*.spec.mjs" >&2
+      status=1
+    fi
+  else
+    echo "⚠️  scripts/ stageado y no hay scripts/*.spec.mjs: la red 6 no tiene qué correr." >&2
   fi
 fi
 

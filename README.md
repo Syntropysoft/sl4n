@@ -17,37 +17,45 @@ NativeAOT-compatible.
 
 ---
 
-## What's new in 1.4.0
+## What's new in 1.5.0
 
-Masking speaks the family's language, and configuration means what it says. **Two strategies change
-their output, and a configuration that was being misread now stops the start** — see *Migrating* in
-[CHANGELOG.md](./CHANGELOG.md).
+A code review of the whole pipeline, sixteen fixes, and one new guard: **sl4n's own field names are
+reserved, and the build tells you.** Earlier releases are in [CHANGELOG.md](./CHANGELOG.md).
 
-- **A rule describes its own mask, as data.** `MaskSpec`, SyntropyLog's primitive, from
-  `appsettings.json` with no code: `{ "pattern": "^cuit$", "spec": { "scope": "digits",
-  "unmaskStart": 2, "unmaskEnd": 1 } }` turns `20-12345678-9` into `20-********-9`. The family's
-  shared fixture runs here case for case. [→](#masking)
-- **`Email` and `LastFour` are the family's presets.** `john@example.com` → `j***@example.com`;
-  `LastFour` masks only the digits, so `4111-1111-1111-1234` → `****-****-****-1234`.
-- **`AddSl4n(IConfiguration)` is Native AOT safe.** Bound by the source generator; no more
-  IL2026/IL3050 under trim warnings as errors. [→](#aot-compatibility)
-- **Configuration is read as written.** A strategy that is not exactly one name, a `spec` field
-  that is not what it says, a value that does not convert, a `loggingMatrix` level that is not an
-  array: each one fails at start, naming the key, instead of masking something else or nothing.
+**Before you upgrade** — what can change for you:
 
-## What's new in 1.3.0
+- **Your build can fail with `SL4N001`.** A template that uses `{level}`, `{message}`,
+  `{timestamp}`, `{category}`, `{exception}` or a retention field name would have overwritten the
+  framework's field; the analyzer, shipped in the `sl4n` package, now flags it. Rename the
+  placeholder. [→](#reliability--observability)
+- **`BeginScope` values are masked.** `BeginScope("Checkout for {Email}", email)` used to go out in
+  clear; scope fields now follow the same masking rules as the call's own state. A sink registered
+  under `Sl4nTransportKeys.Unmasked` still gets them as written.
+- **Some configurations now stop the start**, naming the key: a masking rule with no pattern, a
+  retention window that ends past 9999-12-31, and an outbound context map that sends two fields to
+  the same header.
+- **A scope opened with a template no longer adds `{OriginalFormat}`** to every line.
+- **`NaN` and `±Infinity` are written as `"NaN"`, `"Infinity"`, `"-Infinity"`**; before, the whole
+  line was lost.
 
-The default masking rules are now SyntropyLog's. **More fields are masked**, and credentials change
-how they come out — see *Migrating* in [CHANGELOG.md](./CHANGELOG.md).
+**Fixed:**
 
-- **Compound names are masked.** `RefreshToken`, `access_token`, `ClientSecret`: each built-in term
-  now matches anywhere in the field name, as in SyntropyLog. Until 1.2.0 only the exact name
-  matched, so these went out in clear. [→](#masking)
-- **Credentials don't show their length.** They come out as `[REDACTED]`, via the new
-  `MaskingStrategy.Redact`, instead of one `*` per character.
-- **Your rule wins.** Custom masking rules are evaluated before the built-in ones.
-- **An inbound id can't inflate your logs.** A context header longer than
-  `ContextConfig.MaxInboundLength` (128) is discarded, and regenerated if it is in `autoGenerate`.
+- **Nothing logged at shutdown is lost in silence.** What is logged after the worker stops — the
+  stop log of a hosted service, the last line after `RunAsync` — is written synchronously, masked;
+  after dispose it is counted in `DroppedEntries`. And dispose no longer waits again for a sink the
+  host already gave up on.
+- **A 500 keeps its correlation header.** It is written when the response starts, so the exception
+  handler's `Response.Clear()` no longer strips it.
+- **The durable spool recovers even when the disk does not.** A spool that cannot be written no
+  longer stops the sink from being retried.
+- **A context value that is `null` no longer breaks the outgoing call**; the header is left out.
+- **A regex timeout is evaluated and reported once per field**, not twice.
+- **What you configure stays what you configured:** the masking engine and the retention registry
+  keep their own copies, so changing the objects you passed in changes nothing.
+- **Docs:** `Sl4nContext.Push` reaches outgoing calls, not log lines (open a `BeginScope` for that),
+  and the `Sl4nDelegatingHandler` registration shown in its XML doc now works.
+
+New API: `Sl4nReservedFields`, `Sl4nReservedFieldException`, `Sl4nStatsSnapshot.ReservedFieldDrops`.
 
 ---
 
@@ -362,7 +370,7 @@ X-Correlation-ID  ->  correlationId   ->  X-Correlation-ID   /   correlationId
 X-Trace-ID        ->  traceId         ->  X-Trace-ID         /   traceId
 ```
 
-**Inbound** is handled by the ASP.NET Core middleware (`app.UseSl4n()`): it extracts the configured headers for `context.source`, auto-generates any field listed in `context.autoGenerate` (UUID), opens the propagation + log scopes for the request, and echoes response headers when `context.responseTarget` is set. An inbound value longer than `context.maxInboundLength` (default 128 characters; a UUID is 36) is discarded, not cut — a cut id would no longer match the caller's — and generated anew if the field is in `autoGenerate`. Without the cap, one header per request would let a caller inflate every line of your logs.
+**Inbound** is handled by the ASP.NET Core middleware (`app.UseSl4n()`): it extracts the configured headers for `context.source`, auto-generates any field listed in `context.autoGenerate` (UUID), opens the propagation + log scopes for the request, and echoes response headers when `context.responseTarget` is set — written when the response starts, so a 500 rewritten by the exception handler still carries them. Register `app.UseSl4n()` before `UseExceptionHandler`: outside its scope, the exception handler's error log has no context. An inbound value longer than `context.maxInboundLength` (default 128 characters; a UUID is 36) is discarded, not cut — a cut id would no longer match the caller's — and generated anew if the field is in `autoGenerate`. Without the cap, one header per request would let a caller inflate every line of your logs.
 
 **Outbound** — inject the wire headers on an outgoing `HttpClient` via `Sl4nDelegatingHandler`:
 
@@ -377,6 +385,13 @@ builder.Services.AddHttpClient("downstream")
 ```csharp
 using Sl4nScope scope = Sl4nContext.Push(("correlationId", "req-001"), ("userId", "usr-42"));
 Sl4nContext.Set("step", "payment");
+```
+
+That reaches outgoing calls only. For the log lines too, open a scope with the same fields — the
+two pipelines are kept apart on purpose:
+
+```csharp
+using IDisposable? logScope = logger.BeginScope(new Dictionary<string, object?> { ["correlationId"] = "req-001" });
 ```
 
 ---
@@ -514,6 +529,7 @@ Three safety properties hold on every log:
 - **Transport isolation.** If one transport throws, the others still receive the entry and the worker keeps running. The failure is counted and surfaced via `OnLogFailure`.
 - **No entry kills the worker.** The structured state is copied on the logging thread, while the data it reads is still alive — ASP.NET's "Request finished" state reads the request's `HttpContext`, which is recycled the moment the request ends. An entry that still fails to build is skipped, counted in `FailedEntries` and reported through `OnLogFailure`; the next one goes out.
 - **Masking never throws.** A custom-mask error or a regex timeout redacts that field fail-secure and fires `OnMaskingError`.
+- **The framework's fields are reserved.** sl4n writes `timestamp`, `level`, `category`, `message`, `exception` and the retention fields (`retention`, `retentionClass`, `retentionDays`, `retentionUntil`) itself (`Sl4nReservedFields.Names`). A placeholder or scope key with one of those names cannot overlap them: `LogInformation("charged {level}", "gold")` would otherwise turn an Information entry into a `gold` one. The build tells you first — the **SL4N001** analyzer ships in the `sl4n` package and fails the build on a constant template that uses one, in `Log*`, `BeginScope`, `LoggerMessage.Define*` and `[LoggerMessage]`. What the analyzer cannot see (a template built at run time, a `BeginScope` dictionary) is caught as the log is made: the framework's value wins, the user's is dropped, counted in `ReservedFieldDrops`, and reported once per name through `OnLogFailure` as a `Sl4nReservedFieldException`. Names are compared exactly: `Level` is yours. A template scope (`BeginScope("Order {OrderId}", 42)`) no longer adds MEL's `{OriginalFormat}` to every line.
 
 Runtime counters are exposed via `Sl4nStats` — the `getStats()` equivalent — resolvable from DI:
 
@@ -522,6 +538,7 @@ Sl4nStatsSnapshot s = provider.GetRequiredService<Sl4nStats>().Snapshot();
 // s.LogsProcessed · s.TransportFailures · s.MaskingFailures
 // s.ChannelDrops  — the bounded channel (4096) discarded the oldest entries: the worker fell behind
 // s.FailedEntries — an entry failed while read or built (also reported through OnLogFailure)
+// s.ReservedFieldDrops — a field logged under a name sl4n writes itself was dropped (see above)
 
 services.AddSl4n(cfg =>
 {
@@ -597,34 +614,37 @@ allocate differently on .NET 8 and .NET 11. One `LogInformation` call, active sc
 | **sl4n (scope + masking, null transport)** | **494 B** | **490 ns** | **12.4** |
 | Serilog (scope, no sinks, via MEL) | 712 B | 1,434 ns | 36.4 |
 
-**sl4n 1.2.0 (and 1.1.0 for reference), Apple M2, .NET 11:**
+**sl4n 1.4.0 (and 1.3.0 for reference), Apple M2, .NET 11** — both measured in the same session:
 
 | Method | Allocated | Mean | Ratio |
 |--------|----------:|-----:|------:|
-| MEL no-op (NullLogger) | 72 B | 25 ns | 1.00 |
-| MEL working (scope + dict, no masking) | 688 B | 173 ns | 6.9 |
-| NLog (scope, NullTarget, via MEL) | 504 B | 178 ns | 7.0 |
-| Serilog (scope, no sinks, via MEL) | 608 B | 241 ns | 9.6 |
-| **sl4n 1.2.0 (scope + masking, null transport)** | **827 B** | **333 ns** | **13.2** |
-| sl4n 1.1.0, same machine | 601 B | 285 ns | 11.0 |
+| MEL no-op (NullLogger) | 72 B | 26 ns | 1.00 |
+| MEL working (scope + dict, no masking) | 688 B | 158 ns | 6.1 |
+| NLog (scope, NullTarget, via MEL) | 504 B | 180 ns | 6.9 |
+| Serilog (scope, no sinks, via MEL) | 608 B | 244 ns | 9.4 |
+| **sl4n 1.4.0 (scope + masking, null transport)** | **714 B** | **286 ns** | **11.0** |
+| sl4n 1.3.0, same session | 785 B | 296 ns | 12.2 |
 
 - **On x86/.NET 8 (1.1.0):** sl4n allocated less than a plain MEL scope, about the same as NLog and
   ~30% below Serilog, and ran ~3× faster than Serilog — *while doing PII masking that none of them do*.
-- **On Apple M2/.NET 11 the picture is different:** Serilog is faster than sl4n there, and since
-  1.2.0 it also allocates less. The extra 226 B and 48 ns of 1.2.0 are the copy of the log state on
-  the logging thread — the price of the worker never reading a request that is already over (see
-  *Reliability & observability*).
+- **On Apple M2/.NET 11 the picture is different:** Serilog is faster than sl4n there and allocates
+  less. Since 1.2.0 the logging thread copies the log state — the price of the worker never reading
+  a request that is already over (see *Reliability & observability*). 1.4.0 gives part of it back:
+  a masked value is built in one string of its exact length (`MaskSpec`), 71 B less per call than
+  1.3.0, with the time within noise.
 - Slower in raw ns than a no-masking MEL/NLog on both machines. Either way it's the
   **asynchronous handoff**, not masking: `LogInformation` only snapshots scope + enqueues; masking,
   matrix filtering and sanitization run on a background worker, off the request's hot path. The number
   is caller-observed latency, *not* the cost of masking.
 
-> Under this tight loop the `sl4n` row is bimodal (fastest ~330 ns, on par with NLog): firing logs
-> back-to-back saturates the async channel, so queued entries survive to Gen1 and add GC jitter. Real
-> apps log sparsely — the channel drains between calls and this doesn't appear.
+> Under this tight loop the `sl4n` row is bimodal (in the x86/.NET 8 run, fastest ~330 ns, on par
+> with NLog): firing logs back-to-back saturates the async channel, so queued entries survive to
+> Gen1 and add GC jitter. Real apps log sparsely — the channel drains between calls and this doesn't appear.
 
-> `Sl4nLoggerBenchmark` (masking on, no scope), same machine: 1.1.0 579 B / 211 ns → 1.2.0
-> 688 B / 252 ns. The x86/Windows table has not been re-measured with 1.2.0.
+> Same machine and session, 1.3.0 → 1.4.0: `Sl4nLoggerBenchmark` (masking on, no scope) 720 B /
+> 258 ns → 673 B / 240 ns; `WorkerBuildBenchmark` (the worker's `Build()`, 3 fields, masking on)
+> 824 B → 712 B per entry, 336 → 351 ns (within noise: other rows of the same run went down). The
+> x86/Windows table has not been re-measured since 1.1.0.
 
 ---
 

@@ -36,11 +36,12 @@ public sealed class MaskingEngine
     private readonly ConcurrentDictionary<string, MaskingRule?> _decisionCache = new();
 
     /// <summary>Builds an engine over an explicit rule list. Prefer <see cref="Create"/> to go through configuration.</summary>
-    /// <param name="rules">Evaluated in order; the first match wins. Immutable after construction.</param>
+    /// <param name="rules">Evaluated in order; the first match wins. Copied: a rule added to the
+    /// caller's list afterwards never applies (the decision cache depends on a fixed rule set).</param>
     /// <param name="onMaskingError">Called with the exception and the field name when masking a field fails.</param>
     public MaskingEngine(IReadOnlyList<MaskingRule> rules, Action<Exception, string>? onMaskingError = null)
     {
-        _rules          = rules;
+        _rules          = rules.ToArray();   // R15, review 2026-12-12: the caller's list kept, the cache went stale
         _onMaskingError = onMaskingError;
     }
 
@@ -52,7 +53,8 @@ public sealed class MaskingEngine
     /// </summary>
     /// <param name="config">The masking section.</param>
     /// <param name="onMaskingError">Overrides <see cref="MaskingConfig.OnMaskingError"/> when supplied.</param>
-    /// <exception cref="Sl4nConfigurationException">A rule's strategy is not a member of
+    /// <exception cref="Sl4nConfigurationException">A rule has no pattern (missing, empty, or written
+    /// as an array or an object, which binds as none). Or a rule's strategy is not a member of
     /// <see cref="MaskingStrategy"/> — a cast in code. From <c>AddSl4n(IConfiguration)</c> such a
     /// value is rejected earlier, on the text as written. Raised where the services are built, at
     /// host start, never from the logging path.</exception>
@@ -67,7 +69,15 @@ public sealed class MaskingEngine
         for (int i = 0; i < config.Rules.Count; i++)
         {
             MaskingRuleConfig rc = config.Rules[i];
-            if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;
+
+            // A rule with no pattern masks nothing: skipping it left the field it was written for in
+            // clear, with no word (a typo in the key, an array, an empty string). As in Node, a rule
+            // needs a pattern.
+            if (string.IsNullOrWhiteSpace(rc.Pattern))
+                throw new Sl4nConfigurationException(
+                    $"Masking rule {i} has no pattern, so it would mask nothing. Write \"pattern\" as one " +
+                    "regular expression for the field names it covers, e.g. \"^(cvv|cvc)$\". An array, an " +
+                    "object or an empty string binds as no pattern.");
 
             // An undefined strategy has no safe guess: until 1.3.0 it let the value through in clear.
             if (!MaskingRule.IsKnown(rc.Strategy))
@@ -139,6 +149,33 @@ public sealed class MaskingEngine
     internal object? MaskOne(string key, object? value) =>
         _rules.Count == 0 ? value : MaskValue(key, value);
 
+    /// <summary>
+    /// <see cref="MaskOne(string, object)"/> that also says whether a rule applies to the key — what
+    /// <see cref="HasRuleFor"/> answers — from ONE evaluation. Asked separately, a regex timeout (never
+    /// cached) ran twice per field: reported twice, counted twice, twice the time (R12, review
+    /// 2026-12-12). The rule is evaluated even for a null value, as <see cref="HasRuleFor"/> did.
+    /// </summary>
+    internal object? MaskOne(string key, object? value, out bool hasRule)
+    {
+        hasRule = false;
+        if (_rules.Count == 0) return value;
+
+        MaskingRule? rule;
+        try
+        {
+            rule = FindMatchingRule(key);
+        }
+        catch (RegexMatchTimeoutException ex)
+        {
+            _onMaskingError?.Invoke(ex, key);
+            hasRule = true;                              // fail-secure: assume sensitive
+            return value is null ? null : Redacted;
+        }
+
+        hasRule = rule is not null;
+        return value is null ? null : ApplyRule(rule, key, value);
+    }
+
     private object? MaskValue(string key, object? value)
     {
         if (value is null) return null;
@@ -154,6 +191,11 @@ public sealed class MaskingEngine
             return Redacted; // fail-secure: couldn't evaluate the rule → redact
         }
 
+        return ApplyRule(rule, key, value);
+    }
+
+    private object? ApplyRule(MaskingRule? rule, string key, object value)
+    {
         if (rule is null) return value;
 
         // A non-string value under a sensitive key is fully redacted — never stringify-then-mask,

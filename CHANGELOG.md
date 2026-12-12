@@ -6,6 +6,142 @@ All notable changes to **sl4n** are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-12
+
+Minor: nothing public is removed or changes signature. Added: `Sl4nReservedFields`,
+`Sl4nReservedFieldException`, `Sl4nStatsSnapshot.ReservedFieldDrops`, and the analyzer `SL4N001`,
+shipped inside the `sl4n` package (no new dependency: the package depends on what 1.4.0 did). A code
+review of the whole pipeline found sixteen bugs, all fixed here (`PARITY-ROADMAP.md`, *Code review —
+2026-12-12*). **Behavior changes, all in *Migrating*:** a build can fail with `SL4N001`; scope
+values are masked; three configurations that did not do what they said now stop the host; a
+template scope no longer adds `{OriginalFormat}`; and non-finite numbers are written as strings.
+
+### Added
+
+- **sl4n's own field names are reserved, and the build says so.** `timestamp`, `level`, `category`,
+  `message`, `exception`, `retention`, `retentionClass`, `retentionDays` and `retentionUntil` are
+  written by the framework (`Sl4nReservedFields.Names`, compared exactly). Until 1.4.0 a user field
+  of the same name overwrote it: `LogInformation("charged {level}", "gold")` emitted `level = gold`
+  on an Information entry. Now the framework wins, at two levels:
+  - **At compile time, analyzer `SL4N001` (severity Error)** flags a reserved name in a constant
+    template passed to the `Log*` extensions, `BeginScope`, `LoggerMessage.Define*` or a
+    `[LoggerMessage]` method. It ships inside the `sl4n` package (`analyzers/dotnet/cs`), so
+    referencing the package is enough. CI checks that it is in the `.nupkg` and that it fails a
+    consumer's build.
+  - **At run time** (a name the analyzer cannot see: a dictionary state, a template built at run
+    time), the user's field is dropped on the logging thread, counted in
+    `Sl4nStatsSnapshot.ReservedFieldDrops`, and reported once per name through `OnLogFailure` as a
+    `Sl4nReservedFieldException` that names the field. Logging still never throws.
+
+### Changed
+
+- **`BeginScope` values are masked like the call's own state.** Up to 1.4.0 the worker wrote scope
+  fields without masking: `BeginScope("Checkout for {Email}", email)` and a scope dictionary with a
+  `password` key went out in clear, whitelisted by the matrix or not. The README already said the
+  log pipeline masks; `llms.txt` said scope fields were never masked. SyntropyLog masks the whole
+  entry, context included, and now so does sl4n. A sink registered under
+  `Sl4nTransportKeys.Unmasked` still gets the values as written.
+- **A scope opened with a template no longer adds `{OriginalFormat}`** to every line inside it.
+- **Three configurations that did not do what they said now stop the host**, naming the entry:
+  - a masking rule with no usable `pattern` (missing, empty, blank, or an array or object, which
+    bind as no pattern): it was skipped, so the field it was written for went out in clear;
+  - a retention policy whose window ends past 9999-12-31 (`{ "years": 9999 }`): every entry tagged
+    with it failed to build and was dropped, counted only in `FailedEntries`;
+  - an outbound context map that sends two fields to the same header name (compared ignoring case):
+    every outgoing call threw `ArgumentException` from `HttpClient.SendAsync`.
+
+  The first two throw `Sl4nConfigurationException`; the third fails options validation. Each
+  applies to configuration and to options built in code.
+- **`double` and `float` `NaN`, `Infinity` and `-Infinity` are written as the strings `"NaN"`,
+  `"Infinity"` and `"-Infinity"`** by `ConsoleTransport` and the `DurableFileTransport` spool, which
+  now share one JSON value writer. Before, `Utf8JsonWriter` threw and the whole line was lost; during
+  an outage, the entry that started it was neither delivered nor spooled. SyntropyLog writes `null`;
+  sl4n keeps the value (a *.NET salvedad* in `PARITY-ROADMAP.md`).
+- **`RetentionRegistry` keeps its own copies of the policies.** It copied the dictionary but not
+  the `RetentionPolicy` objects, whose setters are public: changing
+  `IOptions<Sl4nConfig>.Value.RetentionPolicies["SOX"]` changed the live registry, and could build a
+  two-unit policy that skipped the startup check. Now the policies are copied in, and the copy is
+  what gets validated; `Resolve`, `TryResolve` and `Policies` hand out copies. Observable change:
+  `Resolve` returns a new object on each call.
+- **`MaskingEngine` keeps its own copy of the rules.** Built from a list, it kept the caller's: a
+  rule added to that list after a field's decision was cached never applied to that field.
+
+### Fixed
+
+- **Nothing logged at shutdown is lost in silence.** In a generic host, a hosted service registered
+  before `AddSl4n` stops after the worker: its stop log, and any line after `RunAsync()` returned,
+  sat in a channel nobody read, with no counter moving. Once the worker's loop has ended, `StopAsync`
+  writes what was queued, and later entries are written synchronously on the caller's thread,
+  through the same pipeline (masking included). After `DisposeAsync`, an entry is counted in
+  `DroppedEntries`. The hot path stays lock-free; the lock is taken only after the loop ends.
+- **Dispose no longer waits again for a sink the host already gave up on.** `DisposeAsync` awaited
+  the drain loop with no bound, so a transport stuck in `Log` held it long after `StopAsync` had
+  given up. After `StopAsync`, dispose does not wait again; with no stop before it, it waits up to
+  30 s, the default of `HostOptions.ShutdownTimeout`.
+- **A 500 keeps its correlation header.** `Sl4nMiddleware` wrote the response headers before
+  `next()`, and `UseExceptionHandler`'s `Response.Clear()` stripped them. They are now computed
+  before `next()` and written when the response starts, in either middleware order; a header the
+  app set itself still wins. The error log keeps its `correlationId` only with `UseSl4n` before
+  `UseExceptionHandler`, as the README and the middleware's XML doc now say.
+- **A `null` context value no longer breaks the outgoing call.** `Sl4nContext.Push(("tenantId",
+  null))` with `tenantId` in an outbound map made `HttpClient.SendAsync` throw
+  `NullReferenceException` through `Sl4nDelegatingHandler`. A field with no value is left out, as in
+  SyntropyLog.
+- **The durable spool recovers even when the disk does not.** With a backlog, a spool that could not
+  be written (directory not creatable, no permission, disk full) stopped `DurableFileTransport` from
+  ever retrying the sink. The backlog is now drained anyway, and an entry that could not be spooled
+  goes to the sink live once the backlog is gone, order kept; if the sink is still down, the entry
+  is lost and counted.
+- **A regex timeout is evaluated and reported once per field**, not twice: `OnMaskingError` fired
+  twice, `MaskingFailures` counted 2, and the field cost twice the timeout.
+- **Docs:** `Sl4nContext.Push` reaches outgoing calls, not log lines — `llms.txt` and the
+  `Sl4nContext` XML doc said otherwise; the README's *Manual context* now shows the `BeginScope`
+  that puts a field on the logs. And the `Sl4nDelegatingHandler` XML doc showed
+  `.AddHttpMessageHandler<Sl4nDelegatingHandler>()`, which throws because `AddSl4n` does not
+  register the handler; it now shows the README's lambda form.
+
+### Changed — internal
+
+- **Package validation compares against 1.4.0.** `PackageValidationBaselineVersion` moves from
+  1.3.0 to 1.4.0 in `sl4n`, `sl4n.AspNetCore` and `sl4n.Testing`, now that 1.4.0 is on nuget.org:
+  a change that breaks what 1.4.0 published fails the pack.
+- **The analyzer is built against the .NET 8 SDK's compiler.** `src/sl4n.Analyzers` targets
+  `netstandard2.0` with `Microsoft.CodeAnalysis.CSharp` 4.8.0, so it loads in every SDK the package
+  supports (a newer Roslyn fails to load in an older compiler, CS9057), and
+  `Microsoft.CodeAnalysis.Analyzers` 3.11.0. Both are build-time only.
+- **Test and benchmark dependencies updated.** Tests: xunit 2.9.3, xunit.runner.visualstudio
+  4.0.2, Microsoft.NET.Test.Sdk 18.13.0, coverlet.collector 10.1.1, Microsoft.AspNetCore.Mvc.Testing
+  8.0.34, FluentAssertions 7.2.2 (8 is under a commercial licence). Benchmarks: BenchmarkDotNet
+  0.15.8, NLog 6.2.2, NLog.Extensions.Logging 6.3.0, Serilog 4.4.2; Microsoft.Extensions.* stay on 8,
+  the floor sl4n declares. The transitive pins added in 1.4.0 (`System.Text.Json`,
+  `System.Net.Http`, `System.Text.RegularExpressions`) are gone: the parents now bring fixed
+  versions, and `dotnet list package --vulnerable` reports none. The published packages'
+  dependencies do not change.
+- **No test redirects `Console.Out`.** It is process-wide, and two tests that did raced with the rest
+  of the suite; they now call the transports' pure render functions.
+- **CI's AOT jobs remove the Microsoft apt source before installing `clang`**, which failed with a
+  403 on the runner images.
+
+### Migrating
+
+- **If your build fails with `SL4N001`**, a template names a reserved field (the list above): rename
+  the placeholder, e.g. `{level}` → `{tier}`. Before 1.5.0 that value overwrote the framework's.
+- **If a dashboard or test reads a sensitive value from a scope field**, it now comes out masked. To
+  keep a raw copy, register that sink under `Sl4nTransportKeys.Unmasked`.
+- **If a query reads `{OriginalFormat}`** from a line inside a template scope, it is no longer there.
+- **If the host now fails at start** with one of these, fix the entry it names:
+  - `Masking rule N has no pattern, so it would mask nothing`: write `"pattern"` as one regular
+    expression (`"^(cvv|cvc)$"`), not an array, an object or an empty string;
+  - `Retention policy '…' (…) ends past 9999-12-31`: declare a shorter window — a «keep forever»
+    policy is not expressible; a long one is (1000 years passes);
+  - `Context.Outbound["…"] maps … to the same name '…'`: give each field its own header.
+- **If something parses the JSON output**, a non-finite `double` or `float` now arrives as the string
+  `"NaN"`, `"Infinity"` or `"-Infinity"` where a number is expected.
+- **If you change a `RetentionPolicy` after the host starts**, it no longer changes what is stamped;
+  and `RetentionRegistry.Resolve` returns a new object on each call, so compare policies by value.
+
+[1.5.0]: https://github.com/Syntropysoft/sl4n/releases/tag/v1.5.0
+
 ## [1.4.0] — 2026-12-04
 
 Minor: nothing public is removed or changes signature. An overload becomes usable under Native

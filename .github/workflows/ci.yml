@@ -90,7 +90,13 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Install AOT prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        # .NET comes from setup-dotnet, not apt. The image's packages.microsoft.com source answered
+        # 403 on ubuntu-26.04 (2026-12-12), and one dead source fails `apt-get update`: drop it.
+        run: |
+          for f in $(grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null || true); do
+            sudo rm -f "$f"
+          done
+          sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
       - name: Publish (NativeAOT, linux-x64)
         run: dotnet publish tests/sl4n.AotSmoke/sl4n.AotSmoke.csproj -c Release -r linux-x64 -o out-aot
@@ -116,7 +122,13 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Install AOT prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        # .NET comes from setup-dotnet, not apt. The image's packages.microsoft.com source answered
+        # 403 on ubuntu-26.04 (2026-12-12), and one dead source fails `apt-get update`: drop it.
+        run: |
+          for f in $(grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null || true); do
+            sudo rm -f "$f"
+          done
+          sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
       - name: Pack, install, publish with NativeAOT and execute (linux-x64)
         run: scripts/package-smoke.sh linux-x64
@@ -130,17 +142,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # the ratchet needs history: merge-base and the previous commit
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: chasis-check
-        run: node scripts/chasis-check.mjs
-
-      - name: contexto-check
-        run: node scripts/contexto-check.mjs
+      # chasis-check, contexto-check, perfil-check, docs-linkcheck and docs-ratchet with a ratchet
+      # against the base: red only for what this branch breaks. Exit 2 = could not measure, and
+      # that is not green either.
+      - name: Chasis gates (ratchet against the base)
+        run: node scripts/chasis-ci.mjs --base "origin/${{ github.base_ref || github.ref_name }}"
 
       - name: Specs of the chasis gates
-        run: node --test scripts/chasis-check.spec.mjs scripts/contexto-check.spec.mjs scripts/pre-commit.spec.mjs
+        run: node --test scripts/*.spec.mjs
