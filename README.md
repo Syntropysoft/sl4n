@@ -362,7 +362,7 @@ X-Correlation-ID  ->  correlationId   ->  X-Correlation-ID   /   correlationId
 X-Trace-ID        ->  traceId         ->  X-Trace-ID         /   traceId
 ```
 
-**Inbound** is handled by the ASP.NET Core middleware (`app.UseSl4n()`): it extracts the configured headers for `context.source`, auto-generates any field listed in `context.autoGenerate` (UUID), opens the propagation + log scopes for the request, and echoes response headers when `context.responseTarget` is set. An inbound value longer than `context.maxInboundLength` (default 128 characters; a UUID is 36) is discarded, not cut — a cut id would no longer match the caller's — and generated anew if the field is in `autoGenerate`. Without the cap, one header per request would let a caller inflate every line of your logs.
+**Inbound** is handled by the ASP.NET Core middleware (`app.UseSl4n()`): it extracts the configured headers for `context.source`, auto-generates any field listed in `context.autoGenerate` (UUID), opens the propagation + log scopes for the request, and echoes response headers when `context.responseTarget` is set — written when the response starts, so a 500 rewritten by the exception handler still carries them. Register `app.UseSl4n()` before `UseExceptionHandler`: outside its scope, the exception handler's error log has no context. An inbound value longer than `context.maxInboundLength` (default 128 characters; a UUID is 36) is discarded, not cut — a cut id would no longer match the caller's — and generated anew if the field is in `autoGenerate`. Without the cap, one header per request would let a caller inflate every line of your logs.
 
 **Outbound** — inject the wire headers on an outgoing `HttpClient` via `Sl4nDelegatingHandler`:
 

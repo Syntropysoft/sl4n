@@ -803,10 +803,16 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       `DurableFileTransport` (each had its own copy), so stdout and the spool cannot drift apart.
       `NonFiniteNumberTests`: seven seen red first (six values on stdout, and the outage entry that
       was neither delivered nor spooled), plus a control that a finite number stays a number.
-- [ ] **R9 · A 500 response never carries the correlation header.** `Sl4nMiddleware` writes response
+- [x] **R9 · A 500 response never carries the correlation header.** `Sl4nMiddleware` writes response
       headers before `next()`; with `UseSl4n` first (as documented), `UseExceptionHandler`'s
       `Response.Clear()` strips them; with the exception handler first, the error log also loses
       `correlationId`. Pattern for the fix: `Response.OnStarting`. Only the happy path is tested.
+      **Done (2026-12-12, unreleased):** the headers are computed before `next()` (while the context
+      is current) and written in `Response.OnStarting`, which survives `Response.Clear()`, in either
+      order; a header the app set itself is still kept. The error log keeps its `correlationId` only
+      with `UseSl4n` first — now said in the README and the middleware's XML doc.
+      `ErrorResponseCorrelationTests`: the two 500 cases seen red first; the error-log and app-header
+      cases pin what already held.
 - [x] **R10 · `llms.txt` promises that `Sl4nContext.Push` reaches the logs.** Its snippet says «every
       log in here carries it»; only MEL `BeginScope` reaches a log line, and the README says
       `Sl4nLogger` knows nothing of `Sl4nContext`. `llms.txt` ships with the package: a contract bug.

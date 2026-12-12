@@ -9,7 +9,10 @@ namespace Sl4n.AspNetCore;
 /// Extracts context fields from the inbound headers declared for <see cref="ContextConfig.Source"/>,
 /// generates the ones listed in <see cref="ContextConfig.AutoGenerate"/> that did not arrive, and
 /// opens a logging scope for the rest of the request — so every log in the call chain carries them
-/// with no call site involved. Optionally writes them back as response headers.
+/// with no call site involved. Optionally writes them back as response headers, when the response
+/// starts — so they survive the exception handler's <c>Response.Clear()</c> on a 500. Register it
+/// first (<c>app.UseSl4n()</c> before <c>UseExceptionHandler</c>): outside the scope it opens, the
+/// exception handler's error log has no context.
 /// </summary>
 public sealed class Sl4nMiddleware : IMiddleware
 {
@@ -74,16 +77,30 @@ public sealed class Sl4nMiddleware : IMiddleware
         // Pipeline de log — MEL scope para enriquecimiento automático de logs
         using IDisposable logScope = _logger.BeginScope(fields)!;
 
-        // Response headers — inject context fields using the configured response target
+        // Response headers — computed now, while the context is current, and written when the
+        // response starts: written before next(), the exception handler's Response.Clear() stripped
+        // them, so a 500 came back without its id (R9, review 2026-12-12). A header the app set
+        // itself is kept, as before, when it wrote over ours.
         if (!string.IsNullOrEmpty(context.ResponseTarget))
         {
             IReadOnlyDictionary<string, string> responseHeaders =
                 Sl4nContext.GetPropagationHeaders(context.ResponseTarget, context);
 
-            foreach (KeyValuePair<string, string> header in responseHeaders)
-                httpContext.Response.Headers[header.Key] = header.Value;
+            if (responseHeaders.Count > 0 && !httpContext.Response.HasStarted)
+                httpContext.Response.OnStarting(WriteMissingHeaders, (httpContext.Response, responseHeaders));
         }
 
         await next(httpContext);
+    }
+
+    private static Task WriteMissingHeaders(object state)
+    {
+        (HttpResponse response, IReadOnlyDictionary<string, string> headers) =
+            ((HttpResponse, IReadOnlyDictionary<string, string>))state;
+
+        foreach (KeyValuePair<string, string> header in headers)
+            response.Headers.TryAdd(header.Key, header.Value);
+
+        return Task.CompletedTask;
     }
 }
