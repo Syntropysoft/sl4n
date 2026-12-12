@@ -43,6 +43,9 @@ Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, A
   `result[wireName] = …`, so the last field wins and nothing says so. sl4n rejects the map at
   startup (`Sl4nOptionsValidator`, names compared ignoring case): a map that sends two fields to
   one name does not do what it says (2026-12-12, Gabriel, R6).
+- **A non-finite number is written as a string.** JS's `JSON.stringify` turns `NaN` and `±Infinity`
+  into `null`, losing the value. sl4n writes `"NaN"`, `"Infinity"`, `"-Infinity"` (fixed names,
+  never culture-rendered) on stdout and in the durable spool (2026-12-12, Gabriel, R8).
 
 ---
 
@@ -776,12 +779,16 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       creatable, no permission, disk full) it never reaches `Drain`/`TryForward`, so a recovered sink
       is never retried and every later entry is lost, each counted only as a transport failure. Every
       `DurableFileTransportTests` case uses a writable path.
-- [ ] **R8 · A `double`/`float` NaN or ±Infinity drops the whole line** from `ConsoleTransport` and
+- [x] **R8 · A `double`/`float` NaN or ±Infinity drops the whole line** from `ConsoleTransport` and
       from the durable spool: `Utf8JsonWriter.WriteNumberValue` throws `ArgumentException`. During
       an outage, the entry that starts it is neither delivered nor spooled although
       `onOutageStarted` already fired. No test.
       **Decided (2026-12-12, Gabriel):** written as the strings `"NaN"`, `"Infinity"`, `"-Infinity"`
-      (Node's `JSON.stringify` gives `null`: the value is kept here, a divergence to register).
+      (Node's `JSON.stringify` gives `null`: the value is kept here). Registered under *.NET
+      salvedades*. **Done (unreleased):** one `JsonValueWriter` now serves `ConsoleTransport` and
+      `DurableFileTransport` (each had its own copy), so stdout and the spool cannot drift apart.
+      `NonFiniteNumberTests`: seven seen red first (six values on stdout, and the outage entry that
+      was neither delivered nor spooled), plus a control that a finite number stays a number.
 - [ ] **R9 · A 500 response never carries the correlation header.** `Sl4nMiddleware` writes response
       headers before `next()`; with `UseSl4n` first (as documented), `UseExceptionHandler`'s
       `Response.Clear()` strips them; with the exception handler first, the error log also loses
