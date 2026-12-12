@@ -20,6 +20,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+// Una sección del reporte se busca anclada al principio de línea (/^F · /m): la primera línea trae
+// la raíz, un directorio temporal de nombre aleatorio, y uno que termine en la letra de la sección
+// imitaba su encabezado (`…-fixture-mf3GKF · chasis/…`): rojo o verde al azar, 1 de cada ~60 corridas.
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 // Los casos que prueban el ESPEJO del kit (copiar/ contra su propia plantilla) sólo valen adentro del kit: en un
@@ -128,7 +131,7 @@ describe('perfil-check', () => {
     const dir = crearFixture({ 'chasis/perfil.md': perfilCon().replace('preguntas: v1', 'preguntas: v7') });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /A · /);
+    assert.match(out, /^A · /m);
     assert.match(out, /v7/);
   });
 
@@ -136,7 +139,7 @@ describe('perfil-check', () => {
     const dir = crearFixture({ 'chasis/perfil.md': perfilCon().replace(' · preguntas: v1', '') });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /A · /);
+    assert.match(out, /^A · /m);
   });
 
   test('6 · rojo A: una sección que no es ninguna pregunta del catálogo (`## P99 ·`)', () => {
@@ -152,7 +155,7 @@ describe('perfil-check', () => {
     }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /B · /);
+    assert.match(out, /^B · /m);
     assert.match(out, /P4/);
   });
 
@@ -162,7 +165,7 @@ describe('perfil-check', () => {
     }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /B · /);
+    assert.match(out, /^B · /m);
   });
 
   test('9 · rojo B: Fuente libre («me lo dijo Juan») — una respuesta sin procedencia vale lo que un {{…}} relleno', () => {
@@ -171,7 +174,7 @@ describe('perfil-check', () => {
     }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /B · /);
+    assert.match(out, /^B · /m);
     assert.match(out, /Fuente/);
   });
 
@@ -181,7 +184,7 @@ describe('perfil-check', () => {
     }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /B · /);
+    assert.match(out, /^B · /m);
   });
 
   test('11 · rojo B: una Respuesta cuya Fuente es «supuesto conservador vigente» — se contradice', () => {
@@ -190,7 +193,7 @@ describe('perfil-check', () => {
     }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /B · /);
+    assert.match(out, /^B · /m);
   });
 
   test('12 · verde: Respuesta con las dos fuentes válidas (detectado en, respondido por) y rutas reales', () => {
@@ -215,7 +218,7 @@ describe('perfil-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /C · /);
+    assert.match(out, /^C · /m);
     assert.match(out, /ci\.yml/);
   });
 
@@ -233,7 +236,7 @@ describe('perfil-check', () => {
     }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /E · /);
+    assert.match(out, /^E · /m);
   });
 
   test('16 · rojo E: un `TODO` suelto fuera de code fence', () => {
@@ -242,7 +245,7 @@ describe('perfil-check', () => {
     }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /E · /);
+    assert.match(out, /^E · /m);
     assert.match(out, /TODO/);
   });
 
@@ -309,7 +312,7 @@ describe('perfil-check', () => {
     fs.appendFileSync(path.join(dir, '.claude/rules/00-chasis.md'), '\n- ❌ NEVER agregado a mano.\n');
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /D · /);
+    assert.match(out, /^D · /m);
     assert.match(out, /00-chasis\.md/);
   });
 
@@ -322,7 +325,7 @@ describe('perfil-check', () => {
     }));
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /D · /);
+    assert.match(out, /^D · /m);
     assert.match(out, /--render/);
   });
 
@@ -330,7 +333,7 @@ describe('perfil-check', () => {
     const dir = crearFixture({ ...REGLA_FUENTE, 'chasis/perfil.md': perfilCon({ P1: CON_P1('Claude Code') }) });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /D · /);
+    assert.match(out, /^D · /m);
     assert.match(out, /falta/);
   });
 
@@ -520,7 +523,7 @@ describe('perfil-check', () => {
     });
     const r = correr(dir);
     assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /F · /);
+    assert.match(r.out, /^F · /m);
     assert.match(r.out, /x-review.*model: sonnet.*`model: opus`/);
     assert.match(r.out, /x-review.*effort: medium.*`effort: high`/);
     assert.match(r.out, /x-dev.*model: opus.*sin `model`/);
@@ -540,7 +543,7 @@ describe('perfil-check', () => {
     });
     const r = correr(dir);
     assert.equal(r.code, 0, r.out);
-    assert.doesNotMatch(r.out, /F · /);
+    assert.doesNotMatch(r.out, /^F · /m);
   });
 
   // F extendido (v41, ficha 1 de las correcciones del 2026-12-11): la fila «subagente» se compara con
@@ -579,7 +582,7 @@ describe('perfil-check', () => {
     });
     const r = correr(dir);
     assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /F · /);
+    assert.match(r.out, /^F · /m);
     assert.match(r.out, /skills\/stk-review-analisis\/SKILL\.md.*corre aparte.*modelo de la sesión.*fila.*P17/, 'el caso real de la revisión del 2026-12-11');
     assert.match(r.out, /agents\/explorador\.md.*corre aparte.*modelo de la sesión.*fila.*P17/);
     assert.match(r.out, /agents\/revisor\.md.*corre aparte.*fila.*P17/, 'con `model` y sin fila también: P17 es el inventario de lo que corre aparte');
@@ -600,7 +603,7 @@ describe('perfil-check', () => {
     });
     const r = correr(dir);
     assert.equal(r.code, 0, r.out);
-    assert.doesNotMatch(r.out, /F · /);
+    assert.doesNotMatch(r.out, /^F · /m);
     // P17 sin sección (rige el supuesto) o respondida sin tabla: no hay filas contra las que exigir.
     const sinTabla = crearFixture({
       'chasis/perfil.md': V4(),
@@ -609,7 +612,7 @@ describe('perfil-check', () => {
     });
     const rs = correr(sinTabla);
     assert.equal(rs.code, 0, rs.out);
-    assert.doesNotMatch(rs.out, /F · /);
+    assert.doesNotMatch(rs.out, /^F · /m);
   });
 
   // Revisión de la ficha 1 (Claude Opus 5.5, 2026-12-11), Bug 1 y 2.
@@ -627,7 +630,7 @@ describe('perfil-check', () => {
       '.claude/agents/x-lector.md': crlf(AGENTE('x-lector', ['tools: Read, Grep, Glob', 'model: "haiku"', "effort: 'low'"])) });
     const rc = correr(coincide);
     assert.equal(rc.code, 0, rc.out);
-    assert.doesNotMatch(rc.out, /F · /);
+    assert.doesNotMatch(rc.out, /^F · /m);
   });
 
   test('48 · un archivo de la tabla que está en git y no en disco no es un crash: no se mide, igual que el que no está en git', () => {
