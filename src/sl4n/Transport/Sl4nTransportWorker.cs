@@ -245,7 +245,7 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         if (retentionName is not null)
         {
             Put("retention", retentionName);
-            if (_retention.TryResolve(retentionName, out RetentionPolicy? policy))
+            if (_retention.TryResolveKept(retentionName, out RetentionPolicy? policy))
             {
                 Put("retentionClass", policy.Class);
                 Put("retentionDays",  policy.Days);

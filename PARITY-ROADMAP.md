@@ -823,11 +823,16 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       bound: a transport stuck in `Log` held dispose for the sink's whole 5 s after `StopAsync` gave up
       at 200 ms. That a permanently hung sink keeps the host from ever exiting is `hipótesis`
       (`TODO: validar`).
-- [ ] **R14 · `RetentionRegistry`'s «cannot change after construction» is false.** It copies the
+- [x] **R14 · `RetentionRegistry`'s «cannot change after construction» is false.** It copies the
       dictionary, not the `RetentionPolicy` objects (public setters): mutating
       `IOptions<Sl4nConfig>.Value.RetentionPolicies["SOX"]` changes the live registry, and can make a
       two-unit policy that skips the startup ambiguity check.
       `Policies_AreCopied_SoTheCallersDictionaryCannotChangeThemLater` only replaces entries.
+      **Done (2026-12-12, unreleased): copied in and copied out.** The constructor copies each
+      policy, `Create` validates the copy (what is validated is what is kept), and `Resolve`,
+      `TryResolve` and `Policies` hand out copies; the logging path reads the kept policy through an
+      internal lookup, with no allocation. Observable change: `Resolve` returns a new object each
+      call. Seen red first (`Policies_AreCopied_SoEditingAPolicyObjectCannotChangeThemLater`).
 - [x] **R15 · `MaskingEngine(IReadOnlyList<MaskingRule>)` keeps the caller's list.** A rule added to
       it after a key's decision was cached never applies to that key. Node clears the cache on
       `addRule`. Copy the list in the constructor.

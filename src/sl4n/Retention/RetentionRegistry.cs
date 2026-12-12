@@ -22,11 +22,16 @@ public sealed class RetentionRegistry
     /// <remarks>
     /// The copy is the point. A compliance registry that could change after construction would let
     /// a window be redefined for records already written under the old one — so neither the caller's
-    /// dictionary nor a downcast of <see cref="Policies"/> can reach inside.
+    /// dictionary, nor the caller's policy objects (their setters are public, for binding), nor a
+    /// policy the registry hands out can reach inside: each policy is copied in, and copied out
+    /// (R14, review 2026-12-12 — until then only the dictionary was copied).
     /// </remarks>
     public RetentionRegistry(IReadOnlyDictionary<string, RetentionPolicy> policies) =>
         _policies = new ReadOnlyDictionary<string, RetentionPolicy>(
-            new Dictionary<string, RetentionPolicy>(policies, StringComparer.OrdinalIgnoreCase));
+            policies.ToDictionary(kv => kv.Key, kv => Copy(kv.Value), StringComparer.OrdinalIgnoreCase));
+
+    private static RetentionPolicy Copy(RetentionPolicy p) =>
+        new() { Days = p.Days, Months = p.Months, Years = p.Years, Class = p.Class };
 
     /// <summary>
     /// Builds a registry (case-insensitive names). Null/empty yields <see cref="Empty"/>.
@@ -40,8 +45,9 @@ public sealed class RetentionRegistry
     internal static RetentionRegistry CreateAsOf(IReadOnlyDictionary<string, RetentionPolicy>? policies, DateOnly today)
     {
         if (policies is null || policies.Count == 0) return Empty;
-        Validate(policies, today);
-        return new RetentionRegistry(policies);
+        RetentionRegistry registry = new(policies);   // copy first: what is validated is what is kept
+        Validate(registry._policies, today);
+        return registry;
     }
 
     /// <summary>
@@ -76,14 +82,25 @@ public sealed class RetentionRegistry
     }
 
     /// <summary>
-    /// Every registered policy, keyed case-insensitively. Read-only: handing out the live map would
-    /// let a consumer redefine a compliance window at runtime, including for records already
-    /// written under the old one.
+    /// Every registered policy, keyed case-insensitively — copies, built on each call. Handing out
+    /// the live map or the live policies would let a consumer redefine a compliance window at
+    /// runtime, including for records already written under the old one.
     /// </summary>
-    public IReadOnlyDictionary<string, RetentionPolicy> Policies => _policies;
+    public IReadOnlyDictionary<string, RetentionPolicy> Policies =>
+        new ReadOnlyDictionary<string, RetentionPolicy>(
+            _policies.ToDictionary(kv => kv.Key, kv => Copy(kv.Value), StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>Resolves <paramref name="name"/> to its policy, if declared. Quiet on a miss.</summary>
-    public bool TryResolve(string name, [MaybeNullWhen(false)] out RetentionPolicy policy) =>
+    /// <summary>Resolves <paramref name="name"/> to a copy of its policy, if declared. Quiet on a miss.</summary>
+    public bool TryResolve(string name, [MaybeNullWhen(false)] out RetentionPolicy policy)
+    {
+        if (!_policies.TryGetValue(name, out RetentionPolicy? kept)) { policy = null; return false; }
+        policy = Copy(kept);
+        return true;
+    }
+
+    // The logging path reads the kept policy without copying it: it never writes to it, and a copy
+    // per tagged entry would be an allocation for nothing.
+    internal bool TryResolveKept(string name, [MaybeNullWhen(false)] out RetentionPolicy policy) =>
         _policies.TryGetValue(name, out policy);
 
     /// <summary>
@@ -94,7 +111,7 @@ public sealed class RetentionRegistry
     /// </summary>
     public RetentionPolicy Resolve(string name) =>
         _policies.TryGetValue(name, out RetentionPolicy? policy)
-            ? policy
+            ? Copy(policy)
             : throw new RetentionPolicyNotFoundException(name, _policies.Keys);
 
     /// <summary>
@@ -105,5 +122,7 @@ public sealed class RetentionRegistry
     /// <param name="name">A registered policy name.</param>
     /// <param name="at">When the record is written. Converted to UTC, as on the logging path.</param>
     public DateOnly? Until(string name, DateTimeOffset at) =>
-        RetentionWindow.Until(DateOnly.FromDateTime(at.UtcDateTime), Resolve(name));
+        TryResolveKept(name, out RetentionPolicy? policy)
+            ? RetentionWindow.Until(DateOnly.FromDateTime(at.UtcDateTime), policy)
+            : throw new RetentionPolicyNotFoundException(name, _policies.Keys);
 }
