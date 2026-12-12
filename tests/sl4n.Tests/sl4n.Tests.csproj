@@ -12,6 +12,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.0" />
     <PackageReference Include="FluentAssertions" Version="6.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
     <PackageReference Include="xunit" Version="2.5.3" />
@@ -40,6 +41,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\sl4n\sl4n.csproj" />
+    <!-- A plain reference, to test the analyzer: it is not run on this project. -->
+    <ProjectReference Include="..\..\src\sl4n.Analyzers\sl4n.Analyzers.csproj" />
     <ProjectReference Include="..\..\src\sl4n.AspNetCore\sl4n.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\sl4n.Testing\sl4n.Testing.csproj" />
   </ItemGroup>

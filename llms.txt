@@ -90,6 +90,14 @@ name), `category`, `message`. Then per-call structured state (masked), context/s
 (filtered by the matrix, masked by the same rules), `exception` (full `ToString()`, not sanitized — its
 newlines carry the stack trace), and retention metadata when tagged.
 
+**Reserved names** (`Sl4nReservedFields.Names`): `timestamp`, `level`, `category`, `message`,
+`exception`, `retention`, `retentionClass`, `retentionDays`, `retentionUntil`. Never use them as a
+placeholder or scope key: the framework's value wins and yours is dropped. Analyzer **SL4N001**
+(shipped in the `sl4n` package) fails the build on a constant template that does; at run time the
+drop is counted in `ReservedFieldDrops` and reported once per name through `OnLogFailure` as
+`Sl4nReservedFieldException`. Exact names: `Level` is yours. A template scope's `{OriginalFormat}`
+is not emitted.
+
 **The dictionary handed to `ITransport.Log` is REUSED across entries.** Copy it if you keep it.
 
 ## Masking
@@ -274,7 +282,10 @@ MaskingFailures)` plus two init properties, `ChannelDrops` and `FailedEntries` (
   be read (a throwing formatter leaves the template as the message). Source `Sl4nTransportWorker`:
   the entry threw while built (e.g. an exception whose `ToString()` throws) — it is skipped and the
   worker keeps going.
-- `DroppedEntries` — not incremented since 1.2.0 (see below); kept for compatibility.
+- `DroppedEntries` — entries logged after the pipeline was disposed (unreleased; before, not
+  incremented since 1.2.0). What is logged after the worker stopped but before dispose is still
+  written, synchronously, on the caller's thread.
+- `ReservedFieldDrops` — fields dropped because they used a reserved name (see *Emitted entry*).
 
 **The structured state is copied on the logging thread.** MEL's state can be a view over live data —
 ASP.NET's "Request finished" state reads the request's `HttpContext` when enumerated. `Sl4nLogger.Log`
@@ -309,6 +320,11 @@ The worker drains **asynchronously**, so give it a moment or complete the channe
 public void Log(IReadOnlyDictionary<string, object?> e) => _list.Add(e);
 // ✅
 public void Log(IReadOnlyDictionary<string, object?> e) => _list.Add(new Dictionary<string, object?>(e));
+
+// ❌ A placeholder named like a field sl4n writes: SL4N001 fails the build.
+logger.LogInformation("charged {level}", tier);
+// ✅
+logger.LogInformation("charged {Tier}", tier);
 
 // ❌ Days for a calendar window: 2555 is 7×365, two days short of seven years.
 new RetentionPolicy { Days = 2555 }

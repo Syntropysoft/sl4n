@@ -95,6 +95,11 @@ internal sealed class Sl4nLogger : ILogger
 
         if (failure is not null) Report(failure);
 
+        // The framework's own fields win (R11, review 2026-12-12, Gabriel's call): a field under a
+        // reserved name is dropped here, as it arrives, and the user is told.
+        if (fields is not null) fields = WithoutReserved(fields);
+        if (scope is not null) DropReservedAndTemplate(scope);
+
         RawLogEvent entry = new(
             logLevel,
             _categoryName,
@@ -135,6 +140,46 @@ internal sealed class Sl4nLogger : ILogger
         KeyValuePair<string, object?>[] copy = new KeyValuePair<string, object?>[count];
         for (int i = 0; i < count; i++) copy[i] = list[i];
         return copy;
+    }
+
+    private KeyValuePair<string, object?>[] WithoutReserved(KeyValuePair<string, object?>[] fields)
+    {
+        int reserved = 0;
+        foreach (KeyValuePair<string, object?> kv in fields)
+            if (Sl4nReservedFields.IsReserved(kv.Key)) reserved++;
+        if (reserved == 0) return fields;   // the common case: no copy
+
+        KeyValuePair<string, object?>[] kept = new KeyValuePair<string, object?>[fields.Length - reserved];
+        int k = 0;
+        foreach (KeyValuePair<string, object?> kv in fields)
+        {
+            if (Sl4nReservedFields.IsReserved(kv.Key)) { Collision(kv.Key); continue; }
+            kept[k++] = kv;
+        }
+        return kept;
+    }
+
+    // A template scope (BeginScope("Order {OrderId}", 42)) carries MEL's {OriginalFormat}: the
+    // template, not user data — it would land on every line of the scope.
+    private void DropReservedAndTemplate(List<KeyValuePair<string, object?>> scope)
+    {
+        for (int i = scope.Count - 1; i >= 0; i--)
+        {
+            string key = scope[i].Key;
+            if (key == "{OriginalFormat}") { scope.RemoveAt(i); continue; }
+            if (!Sl4nReservedFields.IsReserved(key)) continue;
+            Collision(key);
+            scope.RemoveAt(i);
+        }
+    }
+
+    // Counted every time; reported once per name, so a hot call site does not flood the hook.
+    private void Collision(string name)
+    {
+        _stats?.IncrReservedFieldDrops();
+        if (_stats is not null && !_stats.FirstCollision(name)) return;
+        try { _onLogFailure?.Invoke(new Sl4nReservedFieldException(name), nameof(Sl4nLogger)); }
+        catch { /* the user's hook throwing must not reach the caller either */ }
     }
 
     private static string? OriginalFormat(KeyValuePair<string, object?>[]? fields)

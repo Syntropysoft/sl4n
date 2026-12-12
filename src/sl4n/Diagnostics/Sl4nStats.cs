@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Sl4n;
 
 /// <summary>
@@ -13,6 +15,8 @@ public sealed class Sl4nStats
     private long _maskingFailures;
     private long _channelDrops;
     private long _failedEntries;
+    private long _reservedFieldDrops;
+    private readonly ConcurrentDictionary<string, byte> _reservedReported = new(StringComparer.Ordinal);
 
     internal void IncrLogsProcessed()    => Interlocked.Increment(ref _logsProcessed);
     internal void IncrTransportFailures()=> Interlocked.Increment(ref _transportFailures);
@@ -20,6 +24,10 @@ public sealed class Sl4nStats
     internal void IncrMaskingFailures()  => Interlocked.Increment(ref _maskingFailures);
     internal void IncrChannelDrops()     => Interlocked.Increment(ref _channelDrops);
     internal void IncrFailedEntries()    => Interlocked.Increment(ref _failedEntries);
+    internal void IncrReservedFieldDrops() => Interlocked.Increment(ref _reservedFieldDrops);
+
+    // True the first time a reserved name collides: the collision is reported once, counted always.
+    internal bool FirstCollision(string name) => _reservedReported.TryAdd(name, 0);
 
     /// <summary>Reads a consistent point-in-time snapshot of all counters.</summary>
     public Sl4nStatsSnapshot Snapshot() => new(
@@ -30,6 +38,7 @@ public sealed class Sl4nStats
     {
         ChannelDrops  = Interlocked.Read(ref _channelDrops),
         FailedEntries = Interlocked.Read(ref _failedEntries),
+        ReservedFieldDrops = Interlocked.Read(ref _reservedFieldDrops),
     };
 }
 
@@ -62,4 +71,11 @@ public readonly record struct Sl4nStatsSnapshot(
     /// the worker keeps going. Since 1.2.0.
     /// </summary>
     public long FailedEntries { get; init; }
+
+    /// <summary>
+    /// Fields dropped because they were logged under a name sl4n writes itself
+    /// (<see cref="Sl4nReservedFields"/>): the entry kept the framework's value. Each name is also
+    /// reported once through <c>OnLogFailure</c> as a <see cref="Sl4nReservedFieldException"/>.
+    /// </summary>
+    public long ReservedFieldDrops { get; init; }
 }

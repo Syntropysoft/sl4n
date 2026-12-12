@@ -521,6 +521,7 @@ Three safety properties hold on every log:
 - **Transport isolation.** If one transport throws, the others still receive the entry and the worker keeps running. The failure is counted and surfaced via `OnLogFailure`.
 - **No entry kills the worker.** The structured state is copied on the logging thread, while the data it reads is still alive — ASP.NET's "Request finished" state reads the request's `HttpContext`, which is recycled the moment the request ends. An entry that still fails to build is skipped, counted in `FailedEntries` and reported through `OnLogFailure`; the next one goes out.
 - **Masking never throws.** A custom-mask error or a regex timeout redacts that field fail-secure and fires `OnMaskingError`.
+- **The framework's fields are reserved.** sl4n writes `timestamp`, `level`, `category`, `message`, `exception` and the retention fields (`retention`, `retentionClass`, `retentionDays`, `retentionUntil`) itself (`Sl4nReservedFields.Names`). A placeholder or scope key with one of those names cannot overlap them: `LogInformation("charged {level}", "gold")` would otherwise turn an Information entry into a `gold` one. The build tells you first — the **SL4N001** analyzer ships in the `sl4n` package and fails the build on a constant template that uses one, in `Log*`, `BeginScope`, `LoggerMessage.Define*` and `[LoggerMessage]`. What the analyzer cannot see (a template built at run time, a `BeginScope` dictionary) is caught as the log is made: the framework's value wins, the user's is dropped, counted in `ReservedFieldDrops`, and reported once per name through `OnLogFailure` as a `Sl4nReservedFieldException`. Names are compared exactly: `Level` is yours. A template scope (`BeginScope("Order {OrderId}", 42)`) no longer adds MEL's `{OriginalFormat}` to every line.
 
 Runtime counters are exposed via `Sl4nStats` — the `getStats()` equivalent — resolvable from DI:
 
@@ -529,6 +530,7 @@ Sl4nStatsSnapshot s = provider.GetRequiredService<Sl4nStats>().Snapshot();
 // s.LogsProcessed · s.TransportFailures · s.MaskingFailures
 // s.ChannelDrops  — the bounded channel (4096) discarded the oldest entries: the worker fell behind
 // s.FailedEntries — an entry failed while read or built (also reported through OnLogFailure)
+// s.ReservedFieldDrops — a field logged under a name sl4n writes itself was dropped (see above)
 
 services.AddSl4n(cfg =>
 {

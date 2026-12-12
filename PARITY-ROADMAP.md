@@ -46,6 +46,10 @@ Baseline before this work: 81 tests green, `dotnet 10.0.300`, target `net8.0`, A
 - **A non-finite number is written as a string.** JS's `JSON.stringify` turns `NaN` and `±Infinity`
   into `null`, losing the value. sl4n writes `"NaN"`, `"Infinity"`, `"-Infinity"` (fixed names,
   never culture-rendered) on stdout and in the durable spool (2026-12-12, Gabriel, R8).
+- **Reserved field names are caught by the compiler.** Node rejects a reserved name in `withMeta`
+  by throwing at the call site; .NET cannot throw on the log path, so SL4N001 fails the build on a
+  constant template, and at run time the framework's value wins and the user's is dropped, counted
+  and reported once per name (2026-12-12, Gabriel, R11).
 
 ---
 
@@ -680,7 +684,10 @@ cfg.LoggingMatrix = new MatrixBuilder()
 **Invariant:** `level`/`category`/`message`/`exception` and per-call structured state are never
 filtered by the matrix — only scope/context fields are.
 
-## Code review — 2026-12-12 (open)
+## Code review — 2026-12-12 (bugs fixed, unreleased; suggestions open)
+
+All sixteen items below were fixed on 2026-12-12 on `docs/review-2026-12-12`, each with its test seen
+red first (or said why not); none is released yet. The *Suggestions* at the end are still open.
 
 A review of `develop` at `3fe2fec` by three independent agents (pipeline, masking, wiring/ASP.NET/
 retention), run right after the chasis converged to kit v43. Every **Bug** below was reproduced with a
@@ -820,10 +827,23 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       apart on purpose (README, *Two pipelines*). `llms.txt` and the XML doc of `Sl4nContext` (which
       said the same) now say it reaches outgoing calls, not log lines; the README's *Manual context*
       shows the `BeginScope` that puts the field on the logs. Docs only, no test.
-- [ ] **R11 · User fields can overwrite `level`, `message`, `timestamp`, `category`; a template scope
+- [x] **R11 · User fields can overwrite `level`, `message`, `timestamp`, `category`; a template scope
       leaks `{OriginalFormat}`.** No reserved-key guard in the worker's state and scope loops.
       `LogInformation("charged {level}", "gold")` emits `level = gold` on an Information entry;
       `BeginScope("Order {OrderId}", 42)` adds `{OriginalFormat} = Order {OrderId}` to every line.
+      **Decided (2026-12-12, Gabriel):** the framework wins, the user's value is dropped, and the user
+      has to know these names are reserved and cannot be overlapped — without breaking «logging
+      never throws». `{OriginalFormat}` leaves the scope. **Done (unreleased):** the reserved names
+      are every field the framework writes (`Sl4nReservedFields.Names`: the four above, `exception`
+      and the four retention fields), compared exactly. At compile time, analyzer **SL4N001**
+      (`src/sl4n.Analyzers`, shipped inside the `sl4n` package under `analyzers/dotnet/cs`, severity
+      Error) flags constant templates in `Log*`, `BeginScope`, `LoggerMessage.Define*` and
+      `[LoggerMessage]`. At run time, on the logging thread, a reserved field is dropped, counted in
+      `ReservedFieldDrops` and reported once per name through `OnLogFailure` as
+      `Sl4nReservedFieldException`. `ReservedFieldTests` (12 of 14 seen red first; the two that
+      passed pin exact names and the runtime/analyzer list), `ReservedFieldAnalyzerTests` (seen red
+      with the analyzer broken on purpose), and `package-smoke.sh` now checks the analyzer is in the
+      `.nupkg` and fails a consumer's build with `{level}`. Registered under *.NET salvedades*.
 - [x] **R12 · A regex timeout is evaluated and reported twice per field.** The worker calls
       `MaskOne` and then `HasRuleFor` on the same key, and timeouts are (rightly) not cached:
       `OnMaskingError` fires twice, `MaskingFailures` counts 2 for one field, and the worker spends

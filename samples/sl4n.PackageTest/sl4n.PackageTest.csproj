@@ -36,4 +36,11 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <!-- The SL4N001 canary: out of the normal build, in only when package-smoke.sh asks for it and
+       expects the build to fail. -->
+  <ItemGroup>
+    <Compile Remove="ReservedCanary/**" />
+    <Compile Include="ReservedCanary/**/*.cs" Condition="'$(Sl4nReservedCanary)' == 'true'" />
+  </ItemGroup>
+
 </Project>

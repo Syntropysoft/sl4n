@@ -57,6 +57,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- SL4N001 ships inside this package: built first, never referenced at run time, packed where
+         the compiler looks for analyzers. -->
+    <ProjectReference Include="..\sl4n.Analyzers\sl4n.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="..\sl4n.Analyzers\bin\$(Configuration)\netstandard2.0\sl4n.Analyzers.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="sl4n.Tests" />
     <!-- The pipeline lives behind internal types (RawLogEvent, the worker ctor). Without this the
          only measurable surface is logger.Log(), which just writes to the channel — see
