@@ -282,7 +282,7 @@ MaskingFailures)` plus two init properties, `ChannelDrops` and `FailedEntries` (
   be read (a throwing formatter leaves the template as the message). Source `Sl4nTransportWorker`:
   the entry threw while built (e.g. an exception whose `ToString()` throws) — it is skipped and the
   worker keeps going.
-- `DroppedEntries` — entries logged after the pipeline was disposed (unreleased; before, not
+- `DroppedEntries` — entries logged after the pipeline was disposed (1.5.0; before, not
   incremented since 1.2.0). What is logged after the worker stopped but before dispose is still
   written, synchronously, on the caller's thread.
 - `ReservedFieldDrops` — fields dropped because they used a reserved name (see *Emitted entry*).

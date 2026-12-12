@@ -28,10 +28,11 @@ MEMBER="Sl4n.MaskingPatterns.CredentialField()"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# sl4n.csproj packs ../../README.md and ../../llms.txt, so the copy keeps that layout.
+# sl4n.csproj packs ../../README.md and ../../llms.txt, and the SL4N001 analyzer built from
+# ../sl4n.Analyzers, so the copy keeps that layout.
 mkdir -p "$work/src"
-cp -R src/sl4n "$work/src/"
-rm -rf "$work/src/sl4n/bin" "$work/src/sl4n/obj"
+cp -R src/sl4n src/sl4n.Analyzers "$work/src/"
+rm -rf "$work/src/sl4n/bin" "$work/src/sl4n/obj" "$work/src/sl4n.Analyzers/bin" "$work/src/sl4n.Analyzers/obj"
 cp README.md llms.txt "$work/"
 
 grep -qxF "$PUBLIC_DECL" "$work/$FILE" \

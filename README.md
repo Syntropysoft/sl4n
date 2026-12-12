@@ -17,37 +17,45 @@ NativeAOT-compatible.
 
 ---
 
-## What's new in 1.4.0
+## What's new in 1.5.0
 
-Masking speaks the family's language, and configuration means what it says. **Two strategies change
-their output, and a configuration that was being misread now stops the start** — see *Migrating* in
-[CHANGELOG.md](./CHANGELOG.md).
+A code review of the whole pipeline, sixteen fixes, and one new guard: **sl4n's own field names are
+reserved, and the build tells you.** Earlier releases are in [CHANGELOG.md](./CHANGELOG.md).
 
-- **A rule describes its own mask, as data.** `MaskSpec`, SyntropyLog's primitive, from
-  `appsettings.json` with no code: `{ "pattern": "^cuit$", "spec": { "scope": "digits",
-  "unmaskStart": 2, "unmaskEnd": 1 } }` turns `20-12345678-9` into `20-********-9`. The family's
-  shared fixture runs here case for case. [→](#masking)
-- **`Email` and `LastFour` are the family's presets.** `john@example.com` → `j***@example.com`;
-  `LastFour` masks only the digits, so `4111-1111-1111-1234` → `****-****-****-1234`.
-- **`AddSl4n(IConfiguration)` is Native AOT safe.** Bound by the source generator; no more
-  IL2026/IL3050 under trim warnings as errors. [→](#aot-compatibility)
-- **Configuration is read as written.** A strategy that is not exactly one name, a `spec` field
-  that is not what it says, a value that does not convert, a `loggingMatrix` level that is not an
-  array: each one fails at start, naming the key, instead of masking something else or nothing.
+**Before you upgrade** — what can change for you:
 
-## What's new in 1.3.0
+- **Your build can fail with `SL4N001`.** A template that uses `{level}`, `{message}`,
+  `{timestamp}`, `{category}`, `{exception}` or a retention field name would have overwritten the
+  framework's field; the analyzer, shipped in the `sl4n` package, now flags it. Rename the
+  placeholder. [→](#reliability--observability)
+- **`BeginScope` values are masked.** `BeginScope("Checkout for {Email}", email)` used to go out in
+  clear; scope fields now follow the same masking rules as the call's own state. A sink registered
+  under `Sl4nTransportKeys.Unmasked` still gets them as written.
+- **Some configurations now stop the start**, naming the key: a masking rule with no pattern, a
+  retention window that ends past 9999-12-31, and an outbound context map that sends two fields to
+  the same header.
+- **A scope opened with a template no longer adds `{OriginalFormat}`** to every line.
+- **`NaN` and `±Infinity` are written as `"NaN"`, `"Infinity"`, `"-Infinity"`**; before, the whole
+  line was lost.
 
-The default masking rules are now SyntropyLog's. **More fields are masked**, and credentials change
-how they come out — see *Migrating* in [CHANGELOG.md](./CHANGELOG.md).
+**Fixed:**
 
-- **Compound names are masked.** `RefreshToken`, `access_token`, `ClientSecret`: each built-in term
-  now matches anywhere in the field name, as in SyntropyLog. Until 1.2.0 only the exact name
-  matched, so these went out in clear. [→](#masking)
-- **Credentials don't show their length.** They come out as `[REDACTED]`, via the new
-  `MaskingStrategy.Redact`, instead of one `*` per character.
-- **Your rule wins.** Custom masking rules are evaluated before the built-in ones.
-- **An inbound id can't inflate your logs.** A context header longer than
-  `ContextConfig.MaxInboundLength` (128) is discarded, and regenerated if it is in `autoGenerate`.
+- **Nothing logged at shutdown is lost in silence.** What is logged after the worker stops — the
+  stop log of a hosted service, the last line after `RunAsync` — is written synchronously, masked;
+  after dispose it is counted in `DroppedEntries`. And dispose no longer waits again for a sink the
+  host already gave up on.
+- **A 500 keeps its correlation header.** It is written when the response starts, so the exception
+  handler's `Response.Clear()` no longer strips it.
+- **The durable spool recovers even when the disk does not.** A spool that cannot be written no
+  longer stops the sink from being retried.
+- **A context value that is `null` no longer breaks the outgoing call**; the header is left out.
+- **A regex timeout is evaluated and reported once per field**, not twice.
+- **What you configure stays what you configured:** the masking engine and the retention registry
+  keep their own copies, so changing the objects you passed in changes nothing.
+- **Docs:** `Sl4nContext.Push` reaches outgoing calls, not log lines (open a `BeginScope` for that),
+  and the `Sl4nDelegatingHandler` registration shown in its XML doc now works.
+
+New API: `Sl4nReservedFields`, `Sl4nReservedFieldException`, `Sl4nStatsSnapshot.ReservedFieldDrops`.
 
 ---
 
