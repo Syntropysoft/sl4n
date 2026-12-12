@@ -11,6 +11,7 @@ internal sealed class Sl4nLogger : ILogger
     private readonly IExternalScopeProvider      _scopeProvider;
     private readonly Sl4nStats?                  _stats;
     private readonly Action<Exception, string>?  _onLogFailure;
+    private readonly Func<RawLogEvent, bool>?    _afterClose;
 
     // Cached static delegate — allocated once, never per-call
     private static readonly Action<object?, List<KeyValuePair<string, object?>>> _collectScope =
@@ -30,7 +31,8 @@ internal sealed class Sl4nLogger : ILogger
         Task                       completion,
         IExternalScopeProvider     scopeProvider,
         Sl4nStats?                 stats        = null,
-        Action<Exception, string>? onLogFailure = null)
+        Action<Exception, string>? onLogFailure = null,
+        Func<RawLogEvent, bool>?   afterClose   = null)
     {
         _categoryName  = categoryName;
         _writer        = writer;
@@ -38,11 +40,14 @@ internal sealed class Sl4nLogger : ILogger
         _scopeProvider = scopeProvider;
         _stats         = stats;
         _onLogFailure  = onLogFailure;
+        _afterClose    = afterClose;
     }
 
-    // Channel closed (worker stopped) → MEL skips everything, zero allocation.
+    // With somewhere to go once the channel is closed (the worker's synchronous path), the logger
+    // stays enabled: a line logged at shutdown is written, or counted as dropped — never lost in
+    // silence (R4, review 2026-12-12). Without it, a closed channel means MEL skips everything.
     public bool IsEnabled(LogLevel logLevel) =>
-        logLevel != LogLevel.None && !_completion.IsCompleted;
+        logLevel != LogLevel.None && (_afterClose is not null || !_completion.IsCompleted);
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull
         => _scopeProvider.Push(state);
@@ -90,14 +95,33 @@ internal sealed class Sl4nLogger : ILogger
 
         if (failure is not null) Report(failure);
 
-        _writer.TryWrite(new RawLogEvent(
+        RawLogEvent entry = new(
             logLevel,
             _categoryName,
             message,
             fields,
             exception,
             scope is { Count: > 0 } ? scope : null,
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow);
+
+        // The bounded channel never refuses while open (it drops the oldest, counted): false means
+        // it is closed, and the worker has stopped.
+        if (_writer.TryWrite(entry)) return;
+        WriteAfterClose(entry);
+    }
+
+    private void WriteAfterClose(RawLogEvent entry)
+    {
+        try
+        {
+            if (_afterClose?.Invoke(entry) == true) return;
+        }
+        catch
+        {
+            // The container may already be gone at the very end of the process: that is a drop,
+            // counted below, never an exception for the caller.
+        }
+        _stats?.IncrDroppedEntries();
     }
 
     // MEL's own states (FormattedLogValues, the source-generated ones, ASP.NET's) are

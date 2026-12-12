@@ -739,7 +739,7 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       than read as Node's match-every-key `new RegExp('')`: a rule that masks every field is never
       what was meant. `MaskingRulePatternTests`: nine seen red first, plus a control that a rule with
       a pattern still masks.
-- [ ] **R4 · Logs written after the worker stops vanish with no counter.** Nothing in `src/` calls
+- [x] **R4 · Logs written after the worker stops vanish with no counter.** Nothing in `src/` calls
       `Writer.Complete()`; `StopAsync` only cancels. In a generic host, a hosted service registered
       before `AddSl4n` stops after the worker, and its stop log, or any line after `RunAsync()`
       returns, sits in a channel nobody reads: `IsEnabled` is still true, `ChannelDrops` and
@@ -749,6 +749,15 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       **Decided (2026-12-12, Gabriel):** after the worker stops, an entry is written synchronously
       on the caller's thread through the same pipeline (masking included) until dispose; after
       dispose it is counted as dropped.
+      **Done (unreleased):** once its drain loop has really ended, `StopAsync` closes the channel
+      and writes what was queued in between; from then on the logger, whose `TryWrite` now fails,
+      hands each entry to `Sl4nTransportWorker.WriteAfterStop`, which builds and delivers it on the
+      caller's thread under a lock (taken only after the loop ends: the hot path stays lock-free). If
+      the loop is still running past the host's timeout, nothing changes: it keeps reading. After
+      `DisposeAsync`, an entry is counted in `DroppedEntries` — a counter idle since 1.2.0, now
+      documented for this. The provider resolves the worker lazily, so a transport that takes an
+      `ILogger` cannot create a cycle. `ShutdownLoggingTests` (a real generic host): three seen red
+      first. The lying test is renamed to what it checks: a provider built with no path after close.
 - [x] **R5 · A long retention policy silently drops the very logs it tags.** `RetentionWindow.Until`
       (`AddYears`/`AddMonths`) overflows for `{ "years": 9999 }` — the natural way to write «keep
       forever» — which passes startup validation. Every entry in that scope throws in `Build`, is

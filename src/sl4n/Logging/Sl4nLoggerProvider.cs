@@ -14,13 +14,16 @@ public sealed class Sl4nLoggerProvider : ILoggerProvider, ISupportExternalScope
     private readonly Task                       _completion;
     private readonly Sl4nStats?                 _stats;
     private readonly Action<Exception, string>? _onLogFailure;
+    private readonly Func<RawLogEvent, bool>?   _afterClose;
     private IExternalScopeProvider              _scopeProvider = new LoggerExternalScopeProvider();
 
     internal Sl4nLoggerProvider(
         Channel<RawLogEvent>       channel,
         Sl4nStats?                 stats        = null,
-        Action<Exception, string>? onLogFailure = null)
+        Action<Exception, string>? onLogFailure = null,
+        Func<RawLogEvent, bool>?   afterClose   = null)
     {
+        _afterClose   = afterClose;
         _writer       = channel.Writer;
         _completion   = channel.Reader.Completion;
         _stats        = stats;
@@ -33,7 +36,7 @@ public sealed class Sl4nLoggerProvider : ILoggerProvider, ISupportExternalScope
 
     /// <summary>Creates a logger for <paramref name="categoryName"/>.</summary>
     public ILogger CreateLogger(string categoryName) =>
-        new Sl4nLogger(categoryName, _writer, _completion, _scopeProvider, _stats, _onLogFailure);
+        new Sl4nLogger(categoryName, _writer, _completion, _scopeProvider, _stats, _onLogFailure, _afterClose);
 
     /// <summary>Nothing to release: the channel and the worker are owned by the container.</summary>
     public void Dispose() { }

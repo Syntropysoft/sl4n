@@ -14,6 +14,7 @@ namespace Sl4n;
 public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
 {
     private readonly ChannelReader<RawLogEvent>  _reader;
+    private readonly ChannelWriter<RawLogEvent>? _writer;
     private readonly IReadOnlyList<ITransport>   _transports;
     private readonly IReadOnlyList<ITransport>   _unmasked;
     private readonly MaskingEngine               _masking;
@@ -40,9 +41,11 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         Sl4nStats?                  stats        = null,
         Action<Exception, string>?  onLogFailure = null,
         RetentionRegistry?          retention    = null,
-        IEnumerable<ITransport>?    unmasked     = null)
+        IEnumerable<ITransport>?    unmasked     = null,
+        ChannelWriter<RawLogEvent>? writer       = null)
     {
         _reader       = reader;
+        _writer       = writer;
         _transports   = transports.ToList();
         _unmasked     = unmasked?.ToList() ?? [];
         _rawDict      = _unmasked.Count > 0 ? new Dictionary<string, object?>(16) : null;
@@ -60,12 +63,50 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>Signals the drain loop to stop and waits for it, up to <paramref name="cancellationToken"/>.</summary>
+    /// <summary>
+    /// Signals the drain loop to stop and waits for it, up to <paramref name="cancellationToken"/>.
+    /// Once it has stopped, the channel is closed and what is still logged is written synchronously
+    /// on the caller's thread (<see cref="WriteAfterStop"/>) until the worker is disposed.
+    /// </summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _cts.Cancel();
         try { await _executeTask.WaitAsync(cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
+
+        // Only when the loop has really ended: the buffers are single-threaded, and a loop still
+        // running (a sink stuck past the host's timeout) keeps reading the channel as before.
+        if (_executeTask.IsCompleted)
+            lock (_syncGate)
+            {
+                if (!_disposed) DrainLeftovers();
+            }
+    }
+
+    /// <summary>
+    /// Writes one entry on the caller's thread, through the same pipeline as the drain loop —
+    /// matrix, retention, masking, sanitization. Used by the logger once the channel is closed: a
+    /// hosted service that stops after this one, or a line logged after the host stopped, would
+    /// otherwise sit in a channel nobody reads (R4, review 2026-12-12, Gabriel's call). False once
+    /// the worker is disposed, or while the loop still owns the buffers: the logger counts it dropped.
+    /// </summary>
+    internal bool WriteAfterStop(RawLogEvent entry)
+    {
+        lock (_syncGate)
+        {
+            if (_disposed || !_stopped) return false;
+            Process(in entry);
+            return true;
+        }
+    }
+
+    // Closes the channel and writes what was queued between the loop's last read and the close.
+    // Called under _syncGate, only after the drain loop has ended.
+    private void DrainLeftovers()
+    {
+        _writer?.TryComplete();
+        while (_reader.TryRead(out RawLogEvent entry)) Process(in entry);
+        _stopped = true;
     }
 
     /// <summary>Stops the drain loop and releases the cancellation source. Idempotent — see below.</summary>
@@ -75,45 +116,59 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         // IHostedService (two descriptors, one instance), so the ServiceProvider disposes
         // it twice — the second pass must not touch the already-disposed CTS. Found by
         // the AOT smoke: a clean host shutdown crashed with ObjectDisposedException.
-        if (_disposed) return;
-        _disposed = true;
+        if (_disposeStarted) return;
+        _disposeStarted = true;
         _cts.Cancel();
         try { await _executeTask.ConfigureAwait(false); }
         catch (OperationCanceledException) { }
+        lock (_syncGate)
+        {
+            DrainLeftovers();
+            _disposed = true;   // from here on the logger counts what arrives as dropped
+        }
         _cts.Dispose();
     }
 
-    private bool _disposed;
+    private bool _disposeStarted;
+
+    // Guards the reused buffers once the drain loop has ended: from then on entries arrive from any
+    // caller's thread (WriteAfterStop). Never taken while the loop runs — the hot path stays lock-free.
+    private readonly object _syncGate = new();
+    private bool _stopped;    // the loop has ended and the channel is closed; under _syncGate
+    private bool _disposed;   // under _syncGate
 
     private async Task RunAsync(CancellationToken cancellationToken)
     {
         await foreach (RawLogEvent entry in _reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            Process(in entry);
+    }
+
+    private void Process(in RawLogEvent entry)
+    {
+        _stats.IncrLogsProcessed();
+
+        try
         {
-            _stats.IncrLogsProcessed();
-
-            try
-            {
-                Build(in entry);
-            }
-            catch (Exception ex)
-            {
-                // No entry kills the worker. The state is already a copy (Sl4nLogger.Log), so what
-                // can still throw here is a value or an exception that fails to render. Skip the
-                // entry, count it, say so, and keep draining — a dead worker writes nothing more for
-                // the life of the process (stockflow, 2026-12-04, against 1.1.0).
-                _stats.IncrFailedEntries();
-                ReportFailure(ex, nameof(Sl4nTransportWorker));
-                _dict.Clear();
-                _rawDict?.Clear();
-                continue;
-            }
-
-            Deliver(_transports, _dict);
-            if (_rawDict is not null) Deliver(_unmasked, _rawDict);
-
+            Build(in entry);
+        }
+        catch (Exception ex)
+        {
+            // No entry kills the worker. The state is already a copy (Sl4nLogger.Log), so what
+            // can still throw here is a value or an exception that fails to render. Skip the
+            // entry, count it, say so, and keep draining — a dead worker writes nothing more for
+            // the life of the process (stockflow, 2026-12-04, against 1.1.0).
+            _stats.IncrFailedEntries();
+            ReportFailure(ex, nameof(Sl4nTransportWorker));
             _dict.Clear();
             _rawDict?.Clear();
+            return;
         }
+
+        Deliver(_transports, _dict);
+        if (_rawDict is not null) Deliver(_unmasked, _rawDict);
+
+        _dict.Clear();
+        _rawDict?.Clear();
     }
 
     // Per-transport isolation — one transport throwing must not kill the worker or starve the

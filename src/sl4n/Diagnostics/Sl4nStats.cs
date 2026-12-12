@@ -36,9 +36,11 @@ public sealed class Sl4nStats
 /// <summary>Immutable snapshot of <see cref="Sl4nStats"/> counters.</summary>
 /// <param name="LogsProcessed">Entries pulled from the channel and built.</param>
 /// <param name="TransportFailures">Times a transport's <c>Log</c> threw (isolated, non-fatal).</param>
-/// <param name="DroppedEntries">Entries skipped because their lazy state was already disposed. Not
-/// incremented since 1.2.0: the state is copied on the logging thread, so the worker never reads a
-/// disposed one — what still fails is counted in <see cref="FailedEntries"/>.</param>
+/// <param name="DroppedEntries">Entries logged after the pipeline was disposed, which no transport
+/// can receive any more — the very end of the process. Until the worker is disposed, what is logged
+/// after it stopped is still written, synchronously. (Before 1.2.0 it counted entries whose lazy
+/// state was already disposed; that cannot happen since the state is copied on the logging
+/// thread.)</param>
 /// <param name="MaskingFailures">Times masking a field failed (custom-mask error or regex timeout).</param>
 public readonly record struct Sl4nStatsSnapshot(
     long LogsProcessed,
