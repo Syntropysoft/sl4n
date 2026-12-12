@@ -25,6 +25,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+// Una sección del reporte se busca anclada al principio de línea (/^F · /m): la primera línea trae
+// la raíz, un directorio temporal de nombre aleatorio, y uno que termine en la letra de la sección
+// imitaba su encabezado (`…-fixture-mf3GKF · chasis/…`): rojo o verde al azar, 1 de cada ~60 corridas.
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 // Los casos que prueban el ESPEJO del kit (copiar/ contra su propia plantilla) sólo valen adentro del kit: en un
@@ -270,7 +273,7 @@ describe('contexto-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /E · /);
+    assert.match(out, /^E · /m);
     assert.match(out, /\{\{GATE_1/);
   });
 
@@ -300,7 +303,7 @@ describe('contexto-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 0, out);
-    assert.doesNotMatch(out, /E · /);
+    assert.doesNotMatch(out, /^E · /m);
   });
 
   // ── paso 3 del corte 1 (2026-12-10): reglas de Claude por ruta y reglas generadas ────────────
@@ -311,7 +314,7 @@ describe('contexto-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /F · /);
+    assert.match(out, /^F · /m);
     assert.match(out, /src\/\*\*/);
   });
 
@@ -331,7 +334,7 @@ describe('contexto-check', () => {
     );
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /F · /);
+    assert.match(out, /^F · /m);
   });
 
   test('26 · verde D: dos reglas GENERADAS por el mismo render (Claude y Cursor) no son dos fuentes de verdad', () => {
@@ -353,7 +356,7 @@ describe('contexto-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /D · /);
+    assert.match(out, /^D · /m);
   });
 
   test('28 · verde F: `.claude/**` (doble asterisco al final) matchea la propia regla en git — el glob del render (bug visto end-to-end, 2026-12-10)', () => {
@@ -377,7 +380,7 @@ describe('contexto-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /A · /);
+    assert.match(out, /^A · /m);
     assert.match(out, /skills\/x-dev\/SKILL\.md/);
   });
 
@@ -388,7 +391,7 @@ describe('contexto-check', () => {
     });
     const { code, out } = correr(dir);
     assert.equal(code, 1, out);
-    assert.match(out, /E · /);
+    assert.match(out, /^E · /m);
   });
 
   test('31 · verde: skill puntero a un procedimiento que existe; D no compara skills entre sí (comparten el gate a propósito)', () => {
