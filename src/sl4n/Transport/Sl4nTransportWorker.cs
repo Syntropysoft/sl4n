@@ -165,8 +165,9 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         // below when a key is maskable (7.5); the unmasked one keeps it — that is the whole point.
         Put("message",  Sanitizer.Clean(e.Message));
 
-        // Scope (context) fields are unmasked — they come from the propagation context, not from
-        // user log calls — but they ARE filtered by the Logging Matrix for this level.
+        // Scope (context) fields are masked like the call's own state — BeginScope carries user data
+        // too ("Checkout for {Email}"), and Node masks the whole entry, context included (R1, review
+        // 2026-12-12, Gabriel's call). They are also filtered by the Logging Matrix for this level.
         // allowed == null means "allow all" (no matrix, or level maps to "*").
         string? retentionName = null;
         if (e.ScopeFields is not null)
@@ -179,8 +180,9 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
                     retentionName = kv.Value?.ToString();
                     continue;
                 }
-                if (allowed is null || allowed.Contains(kv.Key))
-                    Put(kv.Key, Sanitize(kv.Value));
+                if (allowed is not null && !allowed.Contains(kv.Key)) continue;
+                if (_rawDict is not null) _rawDict[kv.Key] = Sanitize(kv.Value);
+                _dict[kv.Key] = Sanitize(_masking.MaskOne(kv.Key, kv.Value));
             }
         }
 

@@ -103,7 +103,7 @@ public sealed class Sl4nTransportWorkerTests
     }
 
     [Fact]
-    public async Task Worker_IncludesScopeFields_Unmasked()
+    public async Task Worker_IncludesScopeFields_ANonSensitiveOneAsWritten()
     {
         Channel<RawLogEvent> channel = UnboundedChannel();
         CapturingTransport transport = new();
@@ -122,6 +122,53 @@ public sealed class Sl4nTransportWorkerTests
         await worker.StopAsync(CancellationToken.None);
 
         transport.Entries.Single()["correlationId"].Should().Be("req-001");
+    }
+
+    // R1 (code review 2026-12-12, decided by Gabriel: mask the scope). A scope value went out in
+    // clear: BeginScope("Checkout for {Email}", "john@example.com") emitted the email, a scope
+    // dictionary with "password" emitted the password. Node masks the whole entry, context included
+    // (Logger.ts, maskingEngine.process). Scope fields are masked like the call's own state.
+    [Theory]
+    [InlineData("password", "hunter2")]
+    [InlineData("Email", "john@example.com")]
+    [InlineData("creditCardNumber", "4111111111111111")]
+    public async Task Worker_MasksSensitiveScopeFields_LikeTheCallsOwnState(string key, string value)
+    {
+        Channel<RawLogEvent> channel = UnboundedChannel();
+        CapturingTransport transport = new();
+        Sl4nTransportWorker worker = new(channel.Reader, [transport], DefaultMasking());
+
+        List<KeyValuePair<string, object?>> scope = [KeyValuePair.Create<string, object?>(key, value)];
+        channel.Writer.TryWrite(new RawLogEvent(LogLevel.Information, "test", "charged", null, null, scope));
+        channel.Writer.Complete();
+
+        await worker.StartAsync(CancellationToken.None);
+        await channel.Reader.Completion;
+        await worker.StopAsync(CancellationToken.None);
+
+        object? emitted = transport.Entries.Single()[key];
+        emitted.Should().NotBe(value);
+        emitted.Should().Be(DefaultMasking().MaskOne(key, value), "a scope field masks exactly as a state field does");
+    }
+
+    [Fact]
+    public async Task Worker_ScopeFields_ReachAnUnmaskedSinkAsWritten()
+    {
+        Channel<RawLogEvent> channel = UnboundedChannel();
+        CapturingTransport console = new();
+        CapturingTransport ledger  = new();
+        Sl4nTransportWorker worker = new(channel.Reader, [console], DefaultMasking(), unmasked: [ledger]);
+
+        List<KeyValuePair<string, object?>> scope = [KeyValuePair.Create<string, object?>("password", "hunter2")];
+        channel.Writer.TryWrite(new RawLogEvent(LogLevel.Information, "test", "ok", null, null, scope));
+        channel.Writer.Complete();
+
+        await worker.StartAsync(CancellationToken.None);
+        await channel.Reader.Completion;
+        await worker.StopAsync(CancellationToken.None);
+
+        console.Entries.Single()["password"].Should().NotBe("hunter2");
+        ledger.Entries.Single()["password"].Should().Be("hunter2", "the exempt sink gets the truth");
     }
 
     [Fact]

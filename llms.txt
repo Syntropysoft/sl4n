@@ -87,7 +87,7 @@ services.AddSl4n(cfg =>
 
 Always: `timestamp` (ISO-8601 round-trip, omitted if the event has none), `level` (lowercase MEL
 name), `category`, `message`. Then per-call structured state (masked), context/scope fields
-(filtered by the matrix, never masked), `exception` (full `ToString()`, not sanitized — its
+(filtered by the matrix, masked by the same rules), `exception` (full `ToString()`, not sanitized — its
 newlines carry the stack trace), and retention metadata when tagged.
 
 **The dictionary handed to `ITransport.Log` is REUSED across entries.** Copy it if you keep it.

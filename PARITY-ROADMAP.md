@@ -683,7 +683,7 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
 
 **Open boundary first — the maintainer's call, blocks item R1:**
 
-- [ ] **R1 · MEL scope values are emitted unmasked.** `Sl4nTransportWorker.cs` (scope loop, «Scope
+- [x] **R1 · MEL scope values are emitted unmasked.** `Sl4nTransportWorker.cs` (scope loop, «Scope
       (context) fields are unmasked») writes every `BeginScope` key/value without `MaskOne`.
       `BeginScope("Checkout for {Email}", "john@example.com")` emits `Email = john@example.com`;
       `BeginScope(new Dictionary<string, object?> { ["password"] = "hunter2" })` emits
@@ -695,6 +695,14 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       `correlationId`, which is not sensitive, so no test can go red on this. **Boundary:** mask
       scope values like call state (parity, and the README holds), or declare it a salvedad (scopes
       are context, not user data) and fix the README. Until decided, the code is not touched.
+
+      **Decided (2026-12-12, Gabriel): mask the scope.** **Done (unreleased):** the worker masks
+      each scope field with `MaskOne`, exactly as a state field, after the matrix filter; a sink
+      under `Sl4nTransportKeys.Unmasked` still gets the value as written. `llms.txt` now says scope
+      fields are masked; the README already did. Output change for anyone who put a sensitive key in
+      a scope: it now comes out masked — the point of the fix. `Worker_IncludesScopeFields_Unmasked`
+      pinned only `correlationId` and is renamed to what it checks; four tests seen red first
+      (password, Email, a card number, and the exempt sink).
 
 **Bugs:**
 
@@ -731,6 +739,9 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       `FailedEntries` stay 0. ASP.NET is not affected (Kestrel registers after user services).
       `Sl4nLoggerTests.Log_AfterChannelClosed_IsNotEmitted` completes the writer itself, which
       production never does: a test that passes while lying.
+      **Decided (2026-12-12, Gabriel):** after the worker stops, an entry is written synchronously
+      on the caller's thread through the same pipeline (masking included) until dispose; after
+      dispose it is counted as dropped.
 - [x] **R5 · A long retention policy silently drops the very logs it tags.** `RetentionWindow.Until`
       (`AddYears`/`AddMonths`) overflows for `{ "years": 9999 }` — the natural way to write «keep
       forever» — which passes startup validation. Every entry in that scope throws in `Build`, is
@@ -751,6 +762,8 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       *Since R2's fix it no longer throws:* the headers are built field by field and the last field
       enumerated wins, which is what Node does (`result[wireName] = …`). What is left is the
       boundary: reject the duplicate at startup (Node does not), or keep last-wins and document it.
+      **Decided (2026-12-12, Gabriel): reject at startup** — a map that sends two fields to one
+      header does not do what it says. A divergence from Node, to register when done.
 - [ ] **R7 · `DurableFileTransport` never retries the sink once the spool cannot be written.**
       With a backlog, `Log` runs `Append` before `Drain`; if `Append` throws (spool directory not
       creatable, no permission, disk full) it never reaches `Drain`/`TryForward`, so a recovered sink
@@ -760,6 +773,8 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       from the durable spool: `Utf8JsonWriter.WriteNumberValue` throws `ArgumentException`. During
       an outage, the entry that starts it is neither delivered nor spooled although
       `onOutageStarted` already fired. No test.
+      **Decided (2026-12-12, Gabriel):** written as the strings `"NaN"`, `"Infinity"`, `"-Infinity"`
+      (Node's `JSON.stringify` gives `null`: the value is kept here, a divergence to register).
 - [ ] **R9 · A 500 response never carries the correlation header.** `Sl4nMiddleware` writes response
       headers before `next()`; with `UseSl4n` first (as documented), `UseExceptionHandler`'s
       `Response.Clear()` strips them; with the exception handler first, the error log also loses
