@@ -61,9 +61,25 @@ public sealed class DurableFileTransport : ITransport
                 return;
             }
 
-            Append(Serialize(entry));            // buffer the new entry (preserves order)
-            Drain();                             // probe recovery; deletes the file when drained
+            // Buffer the new entry (preserves order), then probe recovery. The probe runs even when
+            // the spool cannot be written (directory not creatable, no permission, disk full):
+            // appending first and letting it throw meant a recovered sink was never retried and
+            // every later entry was lost (R7, review 2026-12-12).
+            Exception? appendError = TryAppend(Serialize(entry));
+            Drain();                             // deletes the file when drained
+            if (appendError is null) return;
+
+            // Not spooled. Once the backlog is gone the sink takes it live, in order; otherwise it
+            // is lost, and the throw lets the worker count it and report it.
+            if (!_hasBacklog && TryForward(entry, out _)) return;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(appendError).Throw();
         }
+    }
+
+    private Exception? TryAppend(string line)
+    {
+        try { Append(line); return null; }
+        catch (Exception ex) { return ex; }
     }
 
     // On startup, flush any spool left over from a crash during a prior outage.

@@ -783,11 +783,16 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       **Done (unreleased):** `Sl4nOptionsValidator` (new, registered by every `AddSl4n`, so it covers
       configuration and code alike) fails the options with the target, the name and both fields;
       names compared ignoring case. Three tests seen red first.
-- [ ] **R7 · `DurableFileTransport` never retries the sink once the spool cannot be written.**
+- [x] **R7 · `DurableFileTransport` never retries the sink once the spool cannot be written.**
       With a backlog, `Log` runs `Append` before `Drain`; if `Append` throws (spool directory not
       creatable, no permission, disk full) it never reaches `Drain`/`TryForward`, so a recovered sink
       is never retried and every later entry is lost, each counted only as a transport failure. Every
       `DurableFileTransportTests` case uses a writable path.
+      **Done (2026-12-12, unreleased):** a failed append no longer stops the probe: the backlog is
+      drained anyway, and the entry that could not be spooled goes to the sink live once the backlog
+      is gone (order kept); if the sink is still down it is lost and the append's exception reaches
+      the worker, which counts it. `DurableSpoolUnwritableTests`: a spool directory that cannot be
+      created, and a spool turned read-only (Unix only); both seen red first.
 - [x] **R8 · A `double`/`float` NaN or ±Infinity drops the whole line** from `ConsoleTransport` and
       from the durable spool: `Utf8JsonWriter.WriteNumberValue` throws `ArgumentException`. During
       an outage, the entry that starts it is neither delivered nor spooled although
