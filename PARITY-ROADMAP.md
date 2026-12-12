@@ -731,11 +731,19 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       `FailedEntries` stay 0. ASP.NET is not affected (Kestrel registers after user services).
       `Sl4nLoggerTests.Log_AfterChannelClosed_IsNotEmitted` completes the writer itself, which
       production never does: a test that passes while lying.
-- [ ] **R5 · A long retention policy silently drops the very logs it tags.** `RetentionWindow.Until`
+- [x] **R5 · A long retention policy silently drops the very logs it tags.** `RetentionWindow.Until`
       (`AddYears`/`AddMonths`) overflows for `{ "years": 9999 }` — the natural way to write «keep
       forever» — which passes startup validation. Every entry in that scope throws in `Build`, is
       skipped by the worker and counts only as `FailedEntries`. `RetentionRegistry.Until` throws the
       same way. The registry's own design says an unusable window fails at startup. No test.
+
+      **Done (2026-12-12, unreleased): rejected at startup**, as the ambiguous-unit check already
+      was. `RetentionRegistry.Create` computes each window from the day the host starts and throws
+      `Sl4nConfigurationException` naming the policy when it ends past `DateOnly.MaxValue`
+      (9999-12-31). A «keep forever» policy is still not expressible: a long, computable window is
+      (1000 years passes). Four tests seen red first (years 9999, and `int.MaxValue` in each unit).
+      Residual, by construction: a window accepted today that overflows for an entry stamped
+      thousands of years later still drops that entry, counted — only windows of ~7,900 years reach it.
 - [ ] **R6 · Two context fields mapped to the same outbound header make every call throw.**
       `GetPropagationHeaders` → `ToImmutableDictionary` keyed by header name:
       `{ correlationId: "X-Request-Id", requestId: "X-Request-Id" }` → `ArgumentException` from

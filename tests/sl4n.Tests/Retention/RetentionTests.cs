@@ -285,4 +285,35 @@ public sealed class RetentionTests
             build.Should().NotThrow();
         }
     }
+
+    // ── A window that cannot be computed stops the host (R5, code review 2026-12-12) ─────
+    // `{ "years": 9999 }` — a natural way to write «keep forever» — passed startup, and every entry
+    // in its scope overflowed DateOnly in Build: dropped, counted only as FailedEntries. The logs a
+    // retention policy exists for were the ones lost.
+
+    [Theory]
+    [InlineData(0, 0, 9999)]
+    [InlineData(0, 0, int.MaxValue)]
+    [InlineData(0, int.MaxValue, 0)]
+    [InlineData(int.MaxValue, 0, 0)]
+    public void Registry_WindowPastTheLastRepresentableDate_ThrowsAtStartup(int days, int months, int years)
+    {
+        Action build = () => RetentionRegistry.Create(new Dictionary<string, RetentionPolicy>
+        {
+            ["HOLD"] = new RetentionPolicy { Days = days, Months = months, Years = years },
+        });
+
+        build.Should().Throw<Sl4nConfigurationException>().WithMessage("*HOLD*9999-12-31*");
+    }
+
+    [Fact]
+    public void Registry_LongButComputableWindow_IsAccepted()
+    {
+        Action build = () => RetentionRegistry.Create(new Dictionary<string, RetentionPolicy>
+        {
+            ["LONG"] = new RetentionPolicy { Years = 1000 },
+        });
+
+        build.Should().NotThrow();
+    }
 }

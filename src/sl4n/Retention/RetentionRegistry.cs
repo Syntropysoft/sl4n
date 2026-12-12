@@ -30,13 +30,17 @@ public sealed class RetentionRegistry
 
     /// <summary>
     /// Builds a registry (case-insensitive names). Null/empty yields <see cref="Empty"/>.
-    /// Throws <see cref="Sl4nConfigurationException"/> if a policy declares more than one unit —
-    /// see <see cref="Validate"/>.
+    /// Throws <see cref="Sl4nConfigurationException"/> if a policy declares more than one unit, or a
+    /// window that ends past the last date .NET can represent — see <see cref="Validate"/>.
     /// </summary>
-    public static RetentionRegistry Create(IReadOnlyDictionary<string, RetentionPolicy>? policies)
+    public static RetentionRegistry Create(IReadOnlyDictionary<string, RetentionPolicy>? policies) =>
+        CreateAsOf(policies, DateOnly.FromDateTime(DateTime.UtcNow));
+
+    // `today` is the date the windows are checked from: the host's start, on the public path.
+    internal static RetentionRegistry CreateAsOf(IReadOnlyDictionary<string, RetentionPolicy>? policies, DateOnly today)
     {
         if (policies is null || policies.Count == 0) return Empty;
-        Validate(policies);
+        Validate(policies, today);
         return new RetentionRegistry(policies);
     }
 
@@ -46,16 +50,28 @@ public sealed class RetentionRegistry
     /// no safe default: picking one silently would mean records swept on a date nobody chose.
     /// Failing to start is loud, immediate, and fixable; the alternative is discovered at audit time.
     /// </summary>
-    private static void Validate(IReadOnlyDictionary<string, RetentionPolicy> policies)
+    /// <remarks>
+    /// A window that ends past <see cref="DateOnly.MaxValue"/> (<c>{ "years": 9999 }</c>, a natural
+    /// way to write «keep forever») is rejected here too: computed per entry, it overflowed on the
+    /// logging path and every entry it tagged was dropped — the very records it was declared for.
+    /// It is checked from the day the host starts.
+    /// </remarks>
+    private static void Validate(IReadOnlyDictionary<string, RetentionPolicy> policies, DateOnly today)
     {
         foreach (KeyValuePair<string, RetentionPolicy> kv in policies)
         {
-            if (!RetentionWindow.HasAmbiguousUnit(kv.Value)) continue;
+            if (RetentionWindow.HasAmbiguousUnit(kv.Value))
+                throw new Sl4nConfigurationException(
+                    $"Retention policy '{kv.Key}' declares more than one unit " +
+                    $"(Days={kv.Value.Days}, Months={kv.Value.Months}, Years={kv.Value.Years}). " +
+                    "Declare exactly one: Days, Months or Years.");
 
-            throw new Sl4nConfigurationException(
-                $"Retention policy '{kv.Key}' declares more than one unit " +
-                $"(Days={kv.Value.Days}, Months={kv.Value.Months}, Years={kv.Value.Years}). " +
-                "Declare exactly one: Days, Months or Years.");
+            if (!RetentionWindow.IsComputable(today, kv.Value))
+                throw new Sl4nConfigurationException(
+                    $"Retention policy '{kv.Key}' (Days={kv.Value.Days}, Months={kv.Value.Months}, " +
+                    $"Years={kv.Value.Years}) ends past {DateOnly.MaxValue:yyyy-MM-dd}, the last date " +
+                    "that can be stamped: every entry tagged with it would be dropped. Declare a window " +
+                    "that ends before that date.");
         }
     }
 

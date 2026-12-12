@@ -26,6 +26,16 @@ internal static class RetentionWindow
         return null;
     }
 
+    /// <summary>
+    /// True when <paramref name="policy"/>'s window, counted from <paramref name="at"/>, ends on a
+    /// date <see cref="DateOnly"/> can represent. Pure.
+    /// </summary>
+    internal static bool IsComputable(DateOnly at, RetentionPolicy policy)
+    {
+        try { _ = Until(at, policy); return true; }
+        catch (ArgumentOutOfRangeException) { return false; }
+    }
+
     /// <summary>True when the policy declares more than one unit, which is ambiguous.</summary>
     internal static bool HasAmbiguousUnit(RetentionPolicy policy) =>
         (policy.Days > 0 ? 1 : 0) + (policy.Months > 0 ? 1 : 0) + (policy.Years > 0 ? 1 : 0) > 1;
