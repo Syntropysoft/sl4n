@@ -98,6 +98,21 @@ public sealed class Sl4nDelegatingHandlerTests
         capturing.LastRequest!.Headers.Contains("X-Trace-ID").Should().BeFalse();
     }
 
+    // R2 (code review 2026-12-12): propagation must never break the app's own call.
+    [Fact]
+    public async Task SendAsync_NullContextValue_CallGoesOut_HeaderOmitted()
+    {
+        (HttpClient client, CapturingHandler capturing) = BuildClient("http");
+
+        using Sl4nScope scope = Sl4nContext.Push(("correlationId", "req-001"), ("traceId", null));
+
+        HttpResponseMessage response = await client.GetAsync("http://downstream/api");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        capturing.LastRequest!.Headers.GetValues("X-Correlation-ID").Should().Equal("req-001");
+        capturing.LastRequest!.Headers.Contains("X-Trace-ID").Should().BeFalse();
+    }
+
     [Fact]
     public async Task SendAsync_KafkaTarget_UsesKafkaWireNames()
     {

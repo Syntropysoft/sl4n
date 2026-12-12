@@ -68,6 +68,9 @@ public static class Sl4nServiceCollectionExtensions
         // Runtime counters (getStats equivalent)
         services.TryAddSingleton<Sl4nStats>();
 
+        // Checks on the bound options, however they were written; runs at the first .Value.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<Sl4nConfig>, Sl4nOptionsValidator>());
+
         // Masking engine — masking failures also bump the stats counter, then the user's hook fires
         services.TryAddSingleton<MaskingEngine>(sp =>
         {
@@ -107,7 +110,10 @@ public static class Sl4nServiceCollectionExtensions
                 // Sinks registered under Sl4nTransportKeys.Unmasked. Keyed services do NOT come
                 // back from GetServices<ITransport>(), so the framework hands us the two groups
                 // already separated — no marker type and no reference matching of our own.
-                sp.GetKeyedServices<ITransport>(Sl4nTransportKeys.Unmasked));
+                sp.GetKeyedServices<ITransport>(Sl4nTransportKeys.Unmasked),
+                // Lets the worker close the channel once it stops, so what is logged afterwards
+                // takes the synchronous path instead of waiting in a channel nobody reads.
+                sp.GetRequiredService<Channel<RawLogEvent>>().Writer);
         });
 
         services.AddHostedService(sp => sp.GetRequiredService<Sl4nTransportWorker>());
@@ -123,7 +129,10 @@ public static class Sl4nServiceCollectionExtensions
                 new Sl4nLoggerProvider(
                     sp.GetRequiredService<Channel<RawLogEvent>>(),
                     sp.GetRequiredService<Sl4nStats>(),
-                    sp.GetRequiredService<IOptions<Sl4nConfig>>().Value.OnLogFailure));
+                    sp.GetRequiredService<IOptions<Sl4nConfig>>().Value.OnLogFailure,
+                    // Resolved only when used — at shutdown — so a transport that takes an ILogger
+                    // in its constructor does not make the provider depend on the worker.
+                    entry => sp.GetRequiredService<Sl4nTransportWorker>().WriteAfterStop(entry)));
             builder.Services.TryAddEnumerable(
                 ServiceDescriptor.Singleton<ILoggerProvider, Sl4nLoggerProvider>(
                     sp => sp.GetRequiredService<Sl4nLoggerProvider>()));

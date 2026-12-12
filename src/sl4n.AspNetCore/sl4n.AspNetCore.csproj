@@ -15,8 +15,8 @@
 
     <!-- Package identity -->
     <PackageId>sl4n.AspNetCore</PackageId>
-    <Version>1.4.0</Version>
-    <PackageReleaseNotes>1.4.0 - masking rules can carry a MaskSpec, SyntropyLog's declarative primitive, from configuration with no code ({ &quot;pattern&quot;: &quot;^cuit$&quot;, &quot;spec&quot;: { &quot;scope&quot;: &quot;digits&quot;, &quot;unmaskStart&quot;: 2, &quot;unmaskEnd&quot;: 1 } }). Email and LastFour now emit the family's presets (j***@example.com; only the digits masked). AddSl4n(IConfiguration) is Native AOT safe. Configuration is read as written: a strategy, spec or matrix level that was being misread or ignored now fails at start. Masked output changes: see CHANGELOG.md, Migrating.</PackageReleaseNotes>
+    <Version>1.5.0</Version>
+    <PackageReleaseNotes>1.5.0 - a review of the whole pipeline: sixteen fixes. BeginScope values are masked; what is logged at shutdown is written, not lost; a 500 keeps its correlation header; the durable spool recovers when the disk does not; NaN is written as a string. sl4n&apos;s own field names (level, message, timestamp, ...) are reserved: analyzer SL4N001 fails the build on a template that uses one, and at run time the framework&apos;s value wins. Some configurations now stop the start: see README, What&apos;s new in 1.5.0.</PackageReleaseNotes>
     <Authors>Syntropy</Authors>
     <Company>Syntropy</Company>
     <Product>sl4n</Product>

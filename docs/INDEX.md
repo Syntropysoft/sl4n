@@ -29,3 +29,7 @@ SyntropyLog, the parity reference. `docs/` is versioned since 2026-12-12; before
 
 - [README](../README.md) and [llms.txt](../llms.txt) — the public contract, published with the packages.
 - [CHANGELOG](../CHANGELOG.md) · [LICENSE](../LICENSE).
+- **Analyzer release tracking** — [shipped](../src/sl4n.Analyzers/AnalyzerReleases.Shipped.md) ·
+  [unshipped](../src/sl4n.Analyzers/AnalyzerReleases.Unshipped.md): the rules of the analyzer that ships
+  inside the `sl4n` package (SL4N001), in the format Roslyn's release tracking reads (RS2008). A new
+  rule goes in *unshipped*; on release, its row moves to *shipped* under the version.

@@ -5,7 +5,10 @@ namespace Sl4n;
 /// <summary>
 /// Attaches the current context to outgoing HTTP calls, so a correlation id crosses the process
 /// boundary without any call site knowing about it. Register it on an <c>HttpClient</c> with
-/// <c>.AddHttpMessageHandler&lt;Sl4nDelegatingHandler&gt;()</c>. Header names come from the
+/// <c>.AddHttpMessageHandler(sp =&gt; new Sl4nDelegatingHandler(sp.GetRequiredService&lt;IOptions&lt;Sl4nConfig&gt;&gt;(), target: "http"))</c>
+/// — <c>AddSl4n</c> does not register the handler, so the generic
+/// <c>AddHttpMessageHandler&lt;Sl4nDelegatingHandler&gt;()</c> throws unless you add it yourself
+/// (<c>services.AddTransient&lt;Sl4nDelegatingHandler&gt;()</c>). Header names come from the
 /// <see cref="ContextConfig.Outbound"/> map for the target.
 /// </summary>
 public sealed class Sl4nDelegatingHandler : DelegatingHandler

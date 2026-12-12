@@ -90,7 +90,13 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Install AOT prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        # .NET comes from setup-dotnet, not apt. The image's packages.microsoft.com source answered
+        # 403 on ubuntu-26.04 (2026-12-12), and one dead source fails `apt-get update`: drop it.
+        run: |
+          for f in $(grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null || true); do
+            sudo rm -f "$f"
+          done
+          sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
       - name: Publish (NativeAOT, linux-x64)
         run: dotnet publish tests/sl4n.AotSmoke/sl4n.AotSmoke.csproj -c Release -r linux-x64 -o out-aot
@@ -116,7 +122,13 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Install AOT prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+        # .NET comes from setup-dotnet, not apt. The image's packages.microsoft.com source answered
+        # 403 on ubuntu-26.04 (2026-12-12), and one dead source fails `apt-get update`: drop it.
+        run: |
+          for f in $(grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null || true); do
+            sudo rm -f "$f"
+          done
+          sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
       - name: Pack, install, publish with NativeAOT and execute (linux-x64)
         run: scripts/package-smoke.sh linux-x64

@@ -5,15 +5,9 @@ namespace Sl4n.Tests;
 
 public sealed class ClassicConsoleTransportTests
 {
-    private static string Render(Dictionary<string, object?> entry)
-    {
-        System.IO.TextWriter original = Console.Out;
-        System.IO.StringWriter sw = new();
-        Console.SetOut(sw);
-        try { new ClassicConsoleTransport().Log(entry); }
-        finally { Console.SetOut(original); }
-        return sw.ToString().TrimEnd();
-    }
+    // Reads the line ClassicConsoleTransport writes, without redirecting Console.Out: that is
+    // process-wide, and any test that logs to the console while it is redirected lands in the line.
+    private static string Render(Dictionary<string, object?> entry) => ClassicConsoleTransport.Render(entry);
 
     [Fact]
     public void Render_FormatsLevelCategoryMessageAndFields()

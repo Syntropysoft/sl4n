@@ -3,6 +3,7 @@
     <Project Path="benchmarks/sl4n.Benchmarks/sl4n.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/sl4n.Analyzers/sl4n.Analyzers.csproj" />
     <Project Path="src/sl4n.AspNetCore/sl4n.AspNetCore.csproj" />
     <Project Path="src/sl4n.Testing/sl4n.Testing.csproj" />
     <Project Path="src/sl4n/sl4n.csproj" />

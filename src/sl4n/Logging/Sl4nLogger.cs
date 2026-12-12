@@ -11,6 +11,7 @@ internal sealed class Sl4nLogger : ILogger
     private readonly IExternalScopeProvider      _scopeProvider;
     private readonly Sl4nStats?                  _stats;
     private readonly Action<Exception, string>?  _onLogFailure;
+    private readonly Func<RawLogEvent, bool>?    _afterClose;
 
     // Cached static delegate — allocated once, never per-call
     private static readonly Action<object?, List<KeyValuePair<string, object?>>> _collectScope =
@@ -30,7 +31,8 @@ internal sealed class Sl4nLogger : ILogger
         Task                       completion,
         IExternalScopeProvider     scopeProvider,
         Sl4nStats?                 stats        = null,
-        Action<Exception, string>? onLogFailure = null)
+        Action<Exception, string>? onLogFailure = null,
+        Func<RawLogEvent, bool>?   afterClose   = null)
     {
         _categoryName  = categoryName;
         _writer        = writer;
@@ -38,11 +40,14 @@ internal sealed class Sl4nLogger : ILogger
         _scopeProvider = scopeProvider;
         _stats         = stats;
         _onLogFailure  = onLogFailure;
+        _afterClose    = afterClose;
     }
 
-    // Channel closed (worker stopped) → MEL skips everything, zero allocation.
+    // With somewhere to go once the channel is closed (the worker's synchronous path), the logger
+    // stays enabled: a line logged at shutdown is written, or counted as dropped — never lost in
+    // silence (R4, review 2026-12-12). Without it, a closed channel means MEL skips everything.
     public bool IsEnabled(LogLevel logLevel) =>
-        logLevel != LogLevel.None && !_completion.IsCompleted;
+        logLevel != LogLevel.None && (_afterClose is not null || !_completion.IsCompleted);
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull
         => _scopeProvider.Push(state);
@@ -90,14 +95,38 @@ internal sealed class Sl4nLogger : ILogger
 
         if (failure is not null) Report(failure);
 
-        _writer.TryWrite(new RawLogEvent(
+        // The framework's own fields win (R11, review 2026-12-12, Gabriel's call): a field under a
+        // reserved name is dropped here, as it arrives, and the user is told.
+        if (fields is not null) fields = WithoutReserved(fields);
+        if (scope is not null) DropReservedAndTemplate(scope);
+
+        RawLogEvent entry = new(
             logLevel,
             _categoryName,
             message,
             fields,
             exception,
             scope is { Count: > 0 } ? scope : null,
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow);
+
+        // The bounded channel never refuses while open (it drops the oldest, counted): false means
+        // it is closed, and the worker has stopped.
+        if (_writer.TryWrite(entry)) return;
+        WriteAfterClose(entry);
+    }
+
+    private void WriteAfterClose(RawLogEvent entry)
+    {
+        try
+        {
+            if (_afterClose?.Invoke(entry) == true) return;
+        }
+        catch
+        {
+            // The container may already be gone at the very end of the process: that is a drop,
+            // counted below, never an exception for the caller.
+        }
+        _stats?.IncrDroppedEntries();
     }
 
     // MEL's own states (FormattedLogValues, the source-generated ones, ASP.NET's) are
@@ -111,6 +140,46 @@ internal sealed class Sl4nLogger : ILogger
         KeyValuePair<string, object?>[] copy = new KeyValuePair<string, object?>[count];
         for (int i = 0; i < count; i++) copy[i] = list[i];
         return copy;
+    }
+
+    private KeyValuePair<string, object?>[] WithoutReserved(KeyValuePair<string, object?>[] fields)
+    {
+        int reserved = 0;
+        foreach (KeyValuePair<string, object?> kv in fields)
+            if (Sl4nReservedFields.IsReserved(kv.Key)) reserved++;
+        if (reserved == 0) return fields;   // the common case: no copy
+
+        KeyValuePair<string, object?>[] kept = new KeyValuePair<string, object?>[fields.Length - reserved];
+        int k = 0;
+        foreach (KeyValuePair<string, object?> kv in fields)
+        {
+            if (Sl4nReservedFields.IsReserved(kv.Key)) { Collision(kv.Key); continue; }
+            kept[k++] = kv;
+        }
+        return kept;
+    }
+
+    // A template scope (BeginScope("Order {OrderId}", 42)) carries MEL's {OriginalFormat}: the
+    // template, not user data — it would land on every line of the scope.
+    private void DropReservedAndTemplate(List<KeyValuePair<string, object?>> scope)
+    {
+        for (int i = scope.Count - 1; i >= 0; i--)
+        {
+            string key = scope[i].Key;
+            if (key == "{OriginalFormat}") { scope.RemoveAt(i); continue; }
+            if (!Sl4nReservedFields.IsReserved(key)) continue;
+            Collision(key);
+            scope.RemoveAt(i);
+        }
+    }
+
+    // Counted every time; reported once per name, so a hot call site does not flood the hook.
+    private void Collision(string name)
+    {
+        _stats?.IncrReservedFieldDrops();
+        if (_stats is not null && !_stats.FirstCollision(name)) return;
+        try { _onLogFailure?.Invoke(new Sl4nReservedFieldException(name), nameof(Sl4nLogger)); }
+        catch { /* the user's hook throwing must not reach the caller either */ }
     }
 
     private static string? OriginalFormat(KeyValuePair<string, object?>[]? fields)
