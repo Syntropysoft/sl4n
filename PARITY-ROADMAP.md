@@ -673,6 +673,122 @@ cfg.LoggingMatrix = new MatrixBuilder()
 **Invariant:** `level`/`category`/`message`/`exception` and per-call structured state are never
 filtered by the matrix — only scope/context fields are.
 
+## Code review — 2026-12-12 (open)
+
+A review of `develop` at `3fe2fec` by three independent agents (pipeline, masking, wiring/ASP.NET/
+retention), run right after the chasis converged to kit v43. Every **Bug** below was reproduced with a
+probe in a scratch copy of the repo, **outside the repo: no test yet** — the fix starts by turning the
+probe into a test seen red. What a probe did not reproduce is marked `hipótesis` with its row in the
+*Unknowns register*. None of these is covered by a *.NET salvedad*. Ordered by severity.
+
+**Open boundary first — the maintainer's call, blocks item R1:**
+
+- [ ] **R1 · MEL scope values are emitted unmasked.** `Sl4nTransportWorker.cs` (scope loop, «Scope
+      (context) fields are unmasked») writes every `BeginScope` key/value without `MaskOne`.
+      `BeginScope("Checkout for {Email}", "john@example.com")` emits `Email = john@example.com`;
+      `BeginScope(new Dictionary<string, object?> { ["password"] = "hunter2" })` emits
+      `password = hunter2`. With a matrix, a whitelisted sensitive field still goes out in clear.
+      The three sources disagree: `llms.txt` (*Emitted entry*) says scope fields are «never masked»;
+      `README.md` (*Two pipelines*) says the log pipeline «mask[s] sensitive values»; Node masks the
+      whole entry, context included (`Logger.ts`, `maskingEngine.process` over context + bindings +
+      metadata). An unregistered divergence. `Worker_IncludesScopeFields_Unmasked` pins only
+      `correlationId`, which is not sensitive, so no test can go red on this. **Boundary:** mask
+      scope values like call state (parity, and the README holds), or declare it a salvedad (scopes
+      are context, not user data) and fix the README. Until decided, the code is not touched.
+
+**Bugs:**
+
+- [ ] **R2 · A `null` context value breaks every outbound HTTP call.** `Sl4nContext.cs`
+      (`GetPropagationHeaders`, `ctx[e.Key]!.ToString()!`), reached from `Sl4nDelegatingHandler`.
+      `Push(("tenantId", user?.TenantId))` on an anonymous request, with `tenantId` in an outbound
+      map → `NullReferenceException` out of `HttpClient.SendAsync`. `Push`/`Set` take `object?`, so
+      this is the API's own shape; propagation must never break the app's call. Found by two of the
+      three reviewers independently. No test pushes a null value.
+- [ ] **R3 · A masking rule with no usable `pattern` is dropped and the host starts.**
+      `MaskingEngine.cs` (`if (string.IsNullOrWhiteSpace(rc.Pattern)) continue;`);
+      `Sl4nConfigurationValidator` never looks at `pattern`. `"patterns"` (typo), `"pattern": [...]`,
+      `""` and a rule with no pattern all start the host, and `cvv=123` stays `123`. Node rejects a
+      missing or non-string pattern at init (`config.validator.ts`, `validateMaskingRule`). Same class
+      as the strategy/spec items fixed «as written» in 1.3.0/1.4.0. No test.
+- [ ] **R4 · Logs written after the worker stops vanish with no counter.** Nothing in `src/` calls
+      `Writer.Complete()`; `StopAsync` only cancels. In a generic host, a hosted service registered
+      before `AddSl4n` stops after the worker, and its stop log, or any line after `RunAsync()`
+      returns, sits in a channel nobody reads: `IsEnabled` is still true, `ChannelDrops` and
+      `FailedEntries` stay 0. ASP.NET is not affected (Kestrel registers after user services).
+      `Sl4nLoggerTests.Log_AfterChannelClosed_IsNotEmitted` completes the writer itself, which
+      production never does: a test that passes while lying.
+- [ ] **R5 · A long retention policy silently drops the very logs it tags.** `RetentionWindow.Until`
+      (`AddYears`/`AddMonths`) overflows for `{ "years": 9999 }` — the natural way to write «keep
+      forever» — which passes startup validation. Every entry in that scope throws in `Build`, is
+      skipped by the worker and counts only as `FailedEntries`. `RetentionRegistry.Until` throws the
+      same way. The registry's own design says an unusable window fails at startup. No test.
+- [ ] **R6 · Two context fields mapped to the same outbound header make every call throw.**
+      `GetPropagationHeaders` → `ToImmutableDictionary` keyed by header name:
+      `{ correlationId: "X-Request-Id", requestId: "X-Request-Id" }` → `ArgumentException` from
+      `SendAsync`. Nothing validates the map at startup. No test.
+- [ ] **R7 · `DurableFileTransport` never retries the sink once the spool cannot be written.**
+      With a backlog, `Log` runs `Append` before `Drain`; if `Append` throws (spool directory not
+      creatable, no permission, disk full) it never reaches `Drain`/`TryForward`, so a recovered sink
+      is never retried and every later entry is lost, each counted only as a transport failure. Every
+      `DurableFileTransportTests` case uses a writable path.
+- [ ] **R8 · A `double`/`float` NaN or ±Infinity drops the whole line** from `ConsoleTransport` and
+      from the durable spool: `Utf8JsonWriter.WriteNumberValue` throws `ArgumentException`. During
+      an outage, the entry that starts it is neither delivered nor spooled although
+      `onOutageStarted` already fired. No test.
+- [ ] **R9 · A 500 response never carries the correlation header.** `Sl4nMiddleware` writes response
+      headers before `next()`; with `UseSl4n` first (as documented), `UseExceptionHandler`'s
+      `Response.Clear()` strips them; with the exception handler first, the error log also loses
+      `correlationId`. Pattern for the fix: `Response.OnStarting`. Only the happy path is tested.
+- [ ] **R10 · `llms.txt` promises that `Sl4nContext.Push` reaches the logs.** Its snippet says «every
+      log in here carries it»; only MEL `BeginScope` reaches a log line, and the README says
+      `Sl4nLogger` knows nothing of `Sl4nContext`. `llms.txt` ships with the package: a contract bug.
+- [ ] **R11 · User fields can overwrite `level`, `message`, `timestamp`, `category`; a template scope
+      leaks `{OriginalFormat}`.** No reserved-key guard in the worker's state and scope loops.
+      `LogInformation("charged {level}", "gold")` emits `level = gold` on an Information entry;
+      `BeginScope("Order {OrderId}", 42)` adds `{OriginalFormat} = Order {OrderId}` to every line.
+- [ ] **R12 · A regex timeout is evaluated and reported twice per field.** The worker calls
+      `MaskOne` and then `HasRuleFor` on the same key, and timeouts are (rightly) not cached:
+      `OnMaskingError` fires twice, `MaskingFailures` counts 2 for one field, and the worker spends
+      twice the timeout on it (`^(a+)+$`, 50 ms → 99 ms).
+- [ ] **R13 · `DisposeAsync` ignores the host's shutdown timeout.** It awaits the drain loop with no
+      bound: a transport stuck in `Log` held dispose for the sink's whole 5 s after `StopAsync` gave up
+      at 200 ms. That a permanently hung sink keeps the host from ever exiting is `hipótesis`
+      (`TODO: validar`).
+- [ ] **R14 · `RetentionRegistry`'s «cannot change after construction» is false.** It copies the
+      dictionary, not the `RetentionPolicy` objects (public setters): mutating
+      `IOptions<Sl4nConfig>.Value.RetentionPolicies["SOX"]` changes the live registry, and can make a
+      two-unit policy that skips the startup ambiguity check.
+      `Policies_AreCopied_SoTheCallersDictionaryCannotChangeThemLater` only replaces entries.
+- [ ] **R15 · `MaskingEngine(IReadOnlyList<MaskingRule>)` keeps the caller's list.** A rule added to
+      it after a key's decision was cached never applies to that key. Node clears the cache on
+      `addRule`. Copy the list in the constructor.
+- [ ] **R16 · The XML doc of `Sl4nDelegatingHandler` shows a registration that throws.**
+      `.AddHttpMessageHandler<Sl4nDelegatingHandler>()` → `InvalidOperationException`, since
+      `AddSl4n` does not register the handler. The README's lambda form works.
+
+**Suggestions** (not bugs; each is a decision or a hardening):
+
+- [ ] `RegexTimeoutMs <= 0` switches off the only ReDoS defence: `^(a+)+$` took 5.3 s on a 27-char key.
+      Node requires a positive timeout and rejects explosive patterns at init. Reject `<= 0`, or use
+      `RegexOptions.NonBacktracking` for custom rules (AOT-safe: `hipótesis`, `TODO: validar`).
+- [ ] `UseSpyTransport` leaves keyed sinks (`Sl4nTransportKeys.Unmasked`) registered, though its doc
+      says it replaces every `ITransport`: a consumer's test with a keyed durable sink still writes to disk.
+- [ ] The outbound handler appends its header next to one the caller already set
+      (`X-Correlation-Id: explicit-id, ctx-id`).
+- [ ] `AddSl4n` registers a configuration change-token source but everything reads `IOptions` once: a
+      reload changes nothing. Ties to *Hot reconfiguration* above.
+- [ ] The timestamp comes from `DateTimeOffset.UtcNow`, not `TimeProvider`, so retention cannot be
+      tested end to end with a fake clock.
+- [ ] `Sanitizer` strips C0 and DEL but not C1 CSI (`U+009B`), which Node strips. Unregistered. Its
+      impact on terminals that honour C1 in UTF-8 is `hipótesis` (`TODO: validar`).
+- [ ] Node's global `masking.maskChar` / `masking.preserveLength` do not exist in `MaskingConfig` and
+      are ignored when written. Unregistered divergence (not probed).
+- [ ] `DurableFileTransport`: the partial-drain rewrite is not atomic (write a temp file and rename),
+      and an IO error in `Recover()` escapes DI construction and stops the host from starting.
+- [ ] `Sl4nStats` is documented as a «consistent point-in-time snapshot», but its counters are read
+      one by one.
+- [ ] Neither AOT smoke executes `Sl4nDelegatingHandler` or retention stamping.
+
 ## Unknowns register
 
 Every claim about MEL, ASP.NET, the runtime or NuGet that could not be validated is a `hipótesis`:
@@ -682,3 +798,6 @@ source, cited) or `empírico` (a test in this repo) — say which, in the commit
 
 | Claim | Where the `TODO: validar` lives | How it would be validated |
 | :--- | :--- | :--- |
+| A transport hung forever in `Log` keeps the host from ever exiting, since `DisposeAsync` awaits the drain loop with no bound (R13) | *Code review — 2026-12-12*, R13 | a host-level test: hosted worker + a sink that never returns, `StopAsync` with a short timeout, assert the process can dispose |
+| `RegexOptions.NonBacktracking` is supported under Native AOT | *Code review — 2026-12-12*, suggestion on `RegexTimeoutMs` | runtime docs, or a custom rule with it in `tests/sl4n.AotSmoke` |
+| Terminals that honour C1 controls in UTF-8 act on a bare `U+009B` CSI that `Sanitizer` lets through | *Code review — 2026-12-12*, suggestion on C1 CSI | terminal docs (xterm, VT220 8-bit controls), or a reproduction |
