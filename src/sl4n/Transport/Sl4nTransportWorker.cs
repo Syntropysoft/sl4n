@@ -70,6 +70,7 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
     /// </summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _stopCalled = true;
         _cts.Cancel();
         try { await _executeTask.WaitAsync(cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
@@ -119,17 +120,33 @@ public sealed class Sl4nTransportWorker : IHostedService, IAsyncDisposable
         if (_disposeStarted) return;
         _disposeStarted = true;
         _cts.Cancel();
-        try { await _executeTask.ConfigureAwait(false); }
+
+        // Bounded (R13, review 2026-12-12): a transport stuck in Log held dispose for as long as it
+        // stayed stuck. After StopAsync the host has already spent its shutdown timeout waiting, so
+        // dispose does not wait again; without a stop it waits up to the host's default timeout.
+        TimeSpan wait = _stopCalled ? TimeSpan.Zero : DisposeWaitWithoutStop;
+        try { await _executeTask.WaitAsync(wait).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
+        catch (TimeoutException) { }
+
+        bool loopEnded = _executeTask.IsCompleted;
         lock (_syncGate)
         {
-            DrainLeftovers();
+            // The buffers are the loop's while it runs: leftovers are written only once it ended.
+            // A loop still stuck in a sink ends at its next read (cancelled), and what is still
+            // queued then is not written — the price of not hanging the host on a dead sink.
+            if (loopEnded) DrainLeftovers();
             _disposed = true;   // from here on the logger counts what arrives as dropped
         }
-        _cts.Dispose();
+        if (loopEnded) _cts.Dispose();   // a stuck loop still holds its token
     }
 
+    // The default of HostOptions.ShutdownTimeout (30 s since .NET 6), for a dispose with no stop
+    // before it: the only budget a host would have given the loop.
+    internal static readonly TimeSpan DisposeWaitWithoutStop = TimeSpan.FromSeconds(30);
+
     private bool _disposeStarted;
+    private volatile bool _stopCalled;
 
     // Guards the reused buffers once the drain loop has ended: from then on entries arrive from any
     // caller's thread (WriteAfterStop). Never taken while the loop runs — the hot path stays lock-free.

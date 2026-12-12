@@ -824,10 +824,15 @@ probe into a test seen red. What a probe did not reproduce is marked `hipótesis
       twice the timeout on it (`^(a+)+$`, 50 ms → 99 ms).
       **Done (2026-12-12, unreleased):** `MaskingEngine.MaskOne(key, value, out hasRule)` answers both
       from one evaluation, and the worker uses it. Seen red first (two errors for one field).
-- [ ] **R13 · `DisposeAsync` ignores the host's shutdown timeout.** It awaits the drain loop with no
+- [x] **R13 · `DisposeAsync` ignores the host's shutdown timeout.** It awaits the drain loop with no
       bound: a transport stuck in `Log` held dispose for the sink's whole 5 s after `StopAsync` gave up
-      at 200 ms. That a permanently hung sink keeps the host from ever exiting is `hipótesis`
-      (`TODO: validar`).
+      at 200 ms. That a permanently hung sink keeps the host from ever exiting was `hipótesis`.
+      **Done (2026-12-12, unreleased):** after `StopAsync`, dispose does not wait again (the host
+      already spent its shutdown timeout); with no stop before it, it waits up to 30 s, the default
+      of `HostOptions.ShutdownTimeout` since .NET 6 (`oficial`: the `HostOptions` API docs). A loop
+      still stuck keeps its token and buffers: leftovers are not written, and what arrives after
+      dispose is counted as dropped. `HungSinkDisposeTests` (a sink stuck 30 s, a 100 ms stop):
+      seen red first at the 10 s guard; now `empírico`, and its row left the Unknowns register.
 - [x] **R14 · `RetentionRegistry`'s «cannot change after construction» is false.** It copies the
       dictionary, not the `RetentionPolicy` objects (public setters): mutating
       `IOptions<Sl4nConfig>.Value.RetentionPolicies["SOX"]` changes the live registry, and can make a
@@ -881,6 +886,5 @@ source, cited) or `empírico` (a test in this repo) — say which, in the commit
 
 | Claim | Where the `TODO: validar` lives | How it would be validated |
 | :--- | :--- | :--- |
-| A transport hung forever in `Log` keeps the host from ever exiting, since `DisposeAsync` awaits the drain loop with no bound (R13) | *Code review — 2026-12-12*, R13 | a host-level test: hosted worker + a sink that never returns, `StopAsync` with a short timeout, assert the process can dispose |
 | `RegexOptions.NonBacktracking` is supported under Native AOT | *Code review — 2026-12-12*, suggestion on `RegexTimeoutMs` | runtime docs, or a custom rule with it in `tests/sl4n.AotSmoke` |
 | Terminals that honour C1 controls in UTF-8 act on a bare `U+009B` CSI that `Sanitizer` lets through | *Code review — 2026-12-12*, suggestion on C1 CSI | terminal docs (xterm, VT220 8-bit controls), or a reproduction |
